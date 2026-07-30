@@ -6,7 +6,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 // SplashScreen.preventAutoHideAsync();
 
 function AuthGuard() {
-  const { isSignedIn } = { isSignedIn: false } // replace with your auth logic
+  const { isSignedIn } = { isSignedIn: true } // replace with your auth logic
 
   if (!isSignedIn) {
     return <Redirect href='/(auth)' />
