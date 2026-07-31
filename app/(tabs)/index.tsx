@@ -65,11 +65,12 @@ export default function MessagesScreen() {
                 <Ionicons name="search" size={16} color={Colors.outlineVariant} />
                 <TextInput style={styles.searchInput}
                     placeholder='Search conversation...'
+                    placeholderTextColor={Colors.outlineVariant}
                     value={search}
                     onChangeText={setSearch} />
                 {search.length > 0 && (
-                    <TouchableOpacity>
-                        <Ionicons name="close-circle" size={16} color={Colors.outlineVariant} onPress={() => setSearch('')} />
+                    <TouchableOpacity onPress={() => setSearch('')}>
+                        <Ionicons name="close-circle" size={16} color={Colors.outlineVariant}  />
                     </TouchableOpacity>
                 )}
 
