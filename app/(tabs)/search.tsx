@@ -69,7 +69,7 @@ export default function search() {
           keyExtractor={(u)=> u._id}
           contentContainerStyle={styles.list}
           renderItem={({item: u})=>(
-            <TouchableOpacity style={styles.userRow} onPress={()=> startChat} activeOpacity={0.7}>
+            <TouchableOpacity style={styles.userRow} onPress={()=> startChat(u)} activeOpacity={0.7}>
                 <Avatar name={u.name} src={u.avatar} size={44} online={u.isOnline}/>
                 <View style={styles.userInfo}>
                   <View style={styles.nameRow}>
