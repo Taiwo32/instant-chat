@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getProfile, getUsers, searchUsers, updateProfile } from "../config/userController.js";
+import { getProfile, getUsers, searchUsers, updateProfile } from "../controllers/userController.js";
 import upload from "../middlewares/upload.js";
 import { authMiddleware } from "../middlewares/auth.js";
 

@@ -1,7 +1,7 @@
 import { Response } from "express";
 import User from "../models/User.js";
 import { AuthRequest } from "../middlewares/auth.js";
-import cloudinary from "./cloudinary.js";
+import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
 
 
@@ -67,7 +67,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         if (file) {
            try {
              const uploadPromise = new Promise<{ secure_url: string }>((resolve, reject) => {
-                const upload_stream = cloudinary.uploader.upload_stream({ folder: 'avatars' }, (error, result) => {
+                const uploadStream = cloudinary.uploader.upload_stream({ folder: 'avatars' }, (error, result) => {
                     if (error) {
                         reject(error);
                     } else {
@@ -77,7 +77,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
                 const readableStream = new Readable()
                 readableStream.push(file.buffer);
                 readableStream.push(null); // Signal the end of the stream
-                readableStream.pipe(upload_stream);
+                readableStream.pipe(uploadStream);
                
             });
             const result = await uploadPromise;
