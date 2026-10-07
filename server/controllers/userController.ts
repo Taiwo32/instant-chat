@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import { AuthRequest } from "../middlewares/auth.js";
 import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
+import { broadcastUserUpdate } from "../socket/socketManager.js";
 
 
 //get all users
@@ -98,6 +99,10 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         }
 
         const updated = await User.findByIdAndUpdate(req.user!.id, updateData, {returnDocument: 'after', });
+
+        if (updated) {
+            broadcastUserUpdate(updated);
+        }
 
         res.status(200).json({ success: true, user: updated });
 

@@ -5,6 +5,9 @@ import connectDB from "./config/db.js";
 import { clerkMiddleware } from '@clerk/express'
 import userRouter from "./routes/userRoutes.js";
 import messageRouter from "./routes/messageRoutes.js";
+import storyRouter from "./routes/storyRoutes.js";
+import http from "http";
+import { initSocketServer } from "./socket/socketManager.js";
 
 
 const app = express();
@@ -24,12 +27,17 @@ app.get('/', (req: Request, res: Response) => {
 });
 app.use('/api/users', userRouter);
 app.use('/api/messages', messageRouter);
+app.use('/api/stories', storyRouter);
 
 // error handling middleware
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error(err.stack);
-    res.status(500).json({ success: false, message: err?.message || 'Server Error' });
+    res.status(500).json({ success: false, message: err?.message || 'Something went wrong' });
 });
+
+//http server and attach websocket
+const server = http.createServer(app);
+initSocketServer(server);
 
 app.listen(port, () => {
     console.log(`Server is running at http://localhost:${port}`);
