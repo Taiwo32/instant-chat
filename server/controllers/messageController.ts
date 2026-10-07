@@ -4,6 +4,7 @@ import Conversation from "../models/Conversation.js";
 import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
 import Message from "../models/Message.js";
+import { handleConversationEvent } from "../socket/socketManager.js";
 
 // helper: find convo between two user 
 async function findConversation(userId: string, otherId: string) {
@@ -159,9 +160,13 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
         } 
 
         // notify the other participant before deleting
+        await handleConversationEvent(userId, String(conversationId), { type: 'chat_deleted', conversationId });
 
+        // delete all messages in the conversation
+        await Message.deleteMany({ conversationId });
         // delete the conversation itself and all associated messages
         await Conversation.findByIdAndDelete({conversationId });
+
         res.status(200).json({ success: true, message: 'Conversation deleted successfully' });
     } catch (error) {
         console.error('Error deleting conversation:', error);
