@@ -28,7 +28,9 @@ export default function Bubble({ msg, isMine }: BubbleProps) {
                     {content}
                 </LinearGradient>
             ) : (
-                <View style={[styles.bubble, styles.bubbleThem]}>{content} </View>
+                <View style={[styles.bubble, styles.bubbleThem]}>
+                    {content}
+                 </View>
             )}
         </View>
     )
