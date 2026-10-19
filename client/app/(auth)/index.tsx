@@ -57,6 +57,21 @@ export default function AuthScreen() {
                     await signIn.mfa.sendEmailCode();
                     setVerifyingMode('login_mfa');
                     setVerifying(true);
+                } else if (signIn.status === 'needs_client_trust'){
+                    const emailCodeFactor = signIn.supportedSecondFactors?.find(
+                        (factor) => factor.strategy === 'email_code'
+                    );
+                    
+                    if (emailCodeFactor) {
+                        await signIn.mfa.sendEmailCode();
+                        setVerifyingMode('login_mfa');
+                        setVerifying(true)
+                    } else{
+                        Alert.alert(
+                            'Verification unavailable',
+                            'No supported email verification method was found'
+                        )
+                    }
                 }
             }else{
                 if (!signUp) return;

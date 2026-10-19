@@ -1,6 +1,5 @@
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native'
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform } from 'react-native'
 import React, { useEffect, useState } from 'react'
-import { dummyUserProfile } from '@/assets/assets'
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { styles } from '@/assets/styles/ProfileScreen.styles';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,12 +22,13 @@ export default function profile() {
   const [profileHandle, setProfileHandle] = useState(auth.user?.handle || '')
   const [profileBio, setProfileBio] = useState(auth.user?.bio || '')
   const [avatarUri, setAvatarUri] = useState<string | null>(null)
+  const [avatarFile, setAvatarFile] = useState<File | null>(null)
   const [loading, setLoading] = useState(false)
   const [savedAvatar, setSavedAvatar] = useState<string | null>(user?.avatar || null)
 
   const displayAvatar = avatarUri || savedAvatar || user?.avatar
 
-  const pickAvatar = async ()=> {
+  const pickAvatar = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
     if (status !== 'granted') {
@@ -43,70 +43,98 @@ export default function profile() {
       aspect: [1, 1],
     });
     if (!result.canceled && result.assets[0]) {
-      setAvatarUri(result.assets[0].uri);
+      const asset = result.assets[0];
+
+      setAvatarUri(asset.uri);
+
+      if (Platform.OS === 'web' && asset.file) {
+        setAvatarFile(asset.file);
+      }
     }
   }
 
   const saveProfile = async () => {
-      setLoading(true);
-      try {
-        const formData = new FormData();
-        formData.append('name', profileName);
-        formData.append('handle', profileHandle);
-        formData.append('bio', profileBio);
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append('name', profileName);
+      formData.append('handle', profileHandle);
+      formData.append('bio', profileBio);
 
-        if (avatarUri) {
-          formData.append('avatar', {
-            uri: avatarUri,
-            type: 'image/jpeg',
-            name: 'avatar.jpg',
-          } as any);
-        }
-        const {data} = await api.put('/api/users/profile', formData, {
-          headers: {
-            'Content-Type': 'multipart/form-data'
-          }
-        });
-        if(data.success && data.user){
-          await updateUser(data.user)
-          if(data.user.avatar) setSavedAvatar(data.user.avatar)
-            Alert.alert('success', 'Profile has been updated successfully');
-            setEditMode(false);
-            setAvatarUri(null);
-        }
-      } catch (err: any) {
-        console.error('Profile Update Error:', err);
-        Alert.alert('Error', err?.response?.data?.message || 'Failed to update profile');
-      }finally{
-        setLoading(false);
+      if (Platform.OS === 'web' && avatarFile) {
+        formData.append('avatar', avatarFile);
+      } else if (Platform.OS !== 'web' && avatarUri) {
+        formData.append('avatar', {
+          uri: avatarUri,
+          type: 'image/jpeg',
+          name: 'avatar.jpg',
+        } as any);
       }
+
+      const { data } = await api.put('/api/users/profile', formData);
+      if (data.success && data.user) {
+        await updateUser(data.user)
+        if (data.user.avatar) setSavedAvatar(data.user.avatar)
+        Alert.alert('success', 'Profile has been updated successfully');
+        setEditMode(false);
+        setAvatarUri(null);
+      }
+    } catch (err: any) {
+      console.error('Profile Update Error:', err);
+      Alert.alert('Error', err?.response?.data?.message || 'Failed to update profile');
+    } finally {
+      setLoading(false);
+    }
   }
 
   const handleLogout = async () => {
-    Alert.alert('Sign Out', 'Are you sure you want to sign out?',[
-      {text: 'Cancel', style: 'cancel'},
-      {text: 'Sign Out', style: 'destructive', onPress: logout}
-    ])
-  }
+    const performLogout = async () => {
+      try {
+        await logout();
+      } catch (error) {
+        console.error('Logout failed:', error);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm('Are you sure you want to sign out?')) {
+        await performLogout();
+      }
+      return;
+    }
+
+    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign Out',
+        style: 'destructive',
+        onPress: () => { void performLogout(); },
+      },
+    ]);
+  };
 
   const getUser = async () => {
     try {
-      const {data} = await api.get('/api/users/profile');
+      const { data } = await api.get('/api/users/profile');
       setProfileName(data.user.name);
       setProfileHandle(data.user.handle);
       setProfileBio(data.user.bio);
-      if(data.user.avatar) {
+      if (data.user.avatar) {
         setSavedAvatar(data.user.avatar)
         setAvatarUri(null)
       }
     } catch (err: any) {
-      console.error('Fetch User Error:', err.message);
+      console.error('Fetch User Error:', err);
+      console.error('Response:', err.response?.data);
+      console.error('Status:', err.response?.status);
     }
   }
 
-  useEffect(()=>{
-    getUser()
-  },[])
+  useEffect(() => {
+    if (!auth.loading && auth.user) {
+      getUser()
+    }
+  }, [auth.loading, auth.user])
 
 
   return (
@@ -185,37 +213,38 @@ export default function profile() {
             {/* BIO */}
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>BIO</Text>
-              <TextInput 
-              style={[styles.input, styles.bioInput]}
-              value={profileBio}
-              onChangeText={setProfileBio}
-              placeholder='Tell us about yourself...'
-              placeholderTextColor={Colors.outlineVariant}
-              multiline
-              numberOfLines={3} />
+              <TextInput
+                style={[styles.input, styles.bioInput]}
+                value={profileBio}
+                onChangeText={setProfileBio}
+                placeholder='Tell us about yourself...'
+                placeholderTextColor={Colors.outlineVariant}
+                multiline
+                numberOfLines={3} />
             </View>
 
             {/* SAVE BUTTON */}
             <TouchableOpacity onPress={saveProfile} disabled={loading} style={styles.saveWrapper}
-            activeOpacity={0.88} >
+              activeOpacity={0.88} >
               <LinearGradient colors={[Colors.primary, Colors.primaryContainer]}
-              start={{x: 0, y: 0}}
-              end={{x: 1, y: 1}}
-              style={styles.saveBtn} >
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.saveBtn} >
                 {loading ? (
-                  <ActivityIndicator color={Colors.onPrimary}/>
+                  <ActivityIndicator color={Colors.onPrimary} />
                 ) : (
                   <Text style={styles.saveBtnText}>Save Changes</Text>
                 )}
-                
+
               </LinearGradient>
             </TouchableOpacity>
 
             {/* cancel button */}
-            <TouchableOpacity style={styles.cancelBtn} onPress={()=>{
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => {
               setEditMode(false)
-              setAvatarUri(null)}}>
-             <Text style={styles.cancelBtnText}>Cancel</Text>
+              setAvatarUri(null)
+            }}>
+              <Text style={styles.cancelBtnText}>Cancel</Text>
             </TouchableOpacity>
 
           </View>
@@ -239,7 +268,7 @@ export default function profile() {
               <Text style={styles.optionText}>Notifications</Text>
               <Ionicons name='chevron-forward' size={16} color={Colors.outlineVariant} />
             </TouchableOpacity>
-            
+
             <TouchableOpacity style={styles.optionRow}>
               <View style={styles.optionIcon}>
                 <Ionicons name='lock-closed-outline' size={20} color={Colors.onSurfaceVariant} />
@@ -255,16 +284,16 @@ export default function profile() {
               <Text style={styles.optionText}>Help & Support</Text>
               <Ionicons name='chevron-forward' size={16} color={Colors.outlineVariant} />
             </TouchableOpacity>
-            
+
           </View>
         )}
 
         {/* sign out */}
         <View style={styles.signOutSection}>
-            <TouchableOpacity style={styles.signOutBtn} onPress={handleLogout}>
-              <Ionicons name='log-out-outline' size={18} color={Colors.error}/>
-              <Text style={styles.signOutText}>Sign out</Text>
-            </TouchableOpacity>
+          <TouchableOpacity style={styles.signOutBtn} onPress={handleLogout}>
+            <Ionicons name='log-out-outline' size={18} color={Colors.error} />
+            <Text style={styles.signOutText}>Sign out</Text>
+          </TouchableOpacity>
         </View>
 
       </ScrollView>
