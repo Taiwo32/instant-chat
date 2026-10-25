@@ -14,6 +14,8 @@ import { Alert } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import { api, useApp } from '@/context/AppContext'
 import { Message } from '@/types'
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+
 
 export default function ChatScreen() {
 
@@ -29,6 +31,71 @@ export default function ChatScreen() {
   const [mediaMime, setMediaMime] = useState<string>('image/jpeg')
   const [mediaName, setMediaName] = useState<string>('media.jpg')
 
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+
+  // 1. Microphone permission and audio setup
+  useEffect(() => {
+    const setupAudio = async () => {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert(
+          'Microphone permission',
+          'Please allow microphone access to record voice messages.'
+        );
+        return;
+      }
+
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+    };
+
+    setupAudio().catch((error) => {
+      console.error('Audio setup error:', error);
+      Alert.alert('Audio Error', 'Could not set up audio recording.');
+    });
+  }, []);
+
+  // 2. Start recording
+  const startRecording = async () => {
+    try {
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+    } catch (error) {
+      console.error('Start recording error:', error);
+      Alert.alert('Recording Error', 'Could not start recording.');
+    }
+  };
+
+  // 3. Stop recording
+
+  const stopRecording = async () => {
+    try {
+      await audioRecorder.stop();
+
+      const uri = audioRecorder.uri;
+
+      if (!uri) {
+        Alert.alert('Recording Error', 'No audio recording was created.');
+        return;
+      }
+
+      setMediaUri(uri);
+      setMediaMime(Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4');
+      setMediaName(
+        Platform.OS === 'web' ? 'voice-message.webm' : 'voice-message.m4a'
+      );
+    } catch (error) {
+      console.error('Stop recording error:', error);
+      Alert.alert('Recording Error', 'Could not stop recording.');
+    }
+  };
+
+
+
   const flatListRef = useRef<FlatList>(null)
   const typingTimerRef = useRef<ReturnType<typeof setTimeout>>(null)
 
@@ -38,7 +105,7 @@ export default function ChatScreen() {
   useEffect(() => {
     if (!id) return;
     setLoading(true)
-    const fetchMessages = ()=> {
+    const fetchMessages = () => {
       api.get(`/api/messages/conversations/${id}/messages`).then(({ data }) => {
         if (data.success) {
           setMessages(data.messages);
@@ -62,15 +129,15 @@ export default function ChatScreen() {
     // Implement delete chat functionality here
     const msg = `Delete this chat? this cannot be undone`;
     Alert.alert('Delete Chat', msg, [
-      {text: 'Cancel', style: 'cancel'},
+      { text: 'Cancel', style: 'cancel' },
       {
         text: "Delete",
         style: 'destructive',
-        onPress: async ()=>{
+        onPress: async () => {
           try {
-            const {data} = await api.delete(`/api/messages/conversations${selectedConversation?._id}`)
-            if(data.success){
-              setConversations((prev)=>prev.filter((c)=>c._id !== selectedConversation?._id))
+            const { data } = await api.delete(`/api/messages/conversations${selectedConversation?._id}`)
+            if (data.success) {
+              setConversations((prev) => prev.filter((c) => c._id !== selectedConversation?._id))
               setSelectedConversation(null)
               router.back()
             }
@@ -107,23 +174,23 @@ export default function ChatScreen() {
 
 
 
- const handleTyping = (val: string) => {
+  const handleTyping = (val: string) => {
     setText(val);
-    const target = {receiverId: partner?._id};
+    const target = { receiverId: partner?._id };
     if (!target.receiverId) return;
-      
+
     sendWsEvent({
-        type: 'typing',
-        ...target, 
-        isTyping: true
+      type: 'typing',
+      ...target,
+      isTyping: true
     });
 
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
-    typingTimerRef.current = setTimeout(()=>{
-      sendWsEvent({type: 'typing', ...target, isTyping: false})
-    },1500)
+    typingTimerRef.current = setTimeout(() => {
+      sendWsEvent({ type: 'typing', ...target, isTyping: false })
+    }, 1500)
 
-};
+  };
 
   // typing indicator helpers
   const typingEntries = Object.entries(typingUsers).filter(([uid, isTyping]) => {
@@ -146,7 +213,7 @@ export default function ChatScreen() {
       })
 
       if (data.success) {
-        setMessages((prev)=> [...prev, data.message]);
+        setMessages((prev) => [...prev, data.message]);
         const target = { receiverId: partner!._id };
         sendWsEvent({ type: 'message', ...target, payload: data.message })
         setText('')
@@ -256,19 +323,82 @@ export default function ChatScreen() {
         {/*input bar */}
         <View style={styles.inputBar}>
           {/* media preview */}
+
+
           {mediaUri && (
             <View style={styles.mediaPreview}>
-              <Image source={{ uri: mediaUri }} style={styles.mediaThumb} />
-              <TouchableOpacity onPress={() => setMediaUri(null)} style={styles.mediaRemove}>
-                <Ionicons name='close-circle' size={20} color='#fff' />
+              {mediaMime.startsWith('audio/') ? (
+                <VoicePreview uri={mediaUri} />
+              ) : (
+                <Image
+                  source={{ uri: mediaUri }}
+                  style={styles.mediaThumb}
+                />
+              )}
+
+              <TouchableOpacity
+                onPress={() => setMediaUri(null)}
+                style={styles.mediaRemove}
+              >
+                <Ionicons name="close-circle" size={20} color="#fff" />
               </TouchableOpacity>
             </View>
           )}
+
+
 
           <View style={styles.inputRow}>
             <TouchableOpacity style={styles.attachBtn} onPress={pickMedia}>
               <Ionicons name='image-outline' size={22} color={Colors.onSurfaceVariant} />
             </TouchableOpacity>
+
+
+            <TouchableOpacity
+              style={styles.attachBtn}
+              onPress={recorderState.isRecording ? stopRecording : startRecording}
+              disabled={sending}
+            >
+              <Ionicons
+                name={recorderState.isRecording ? 'stop-circle-outline' : 'mic-outline'}
+                size={22}
+                color={recorderState.isRecording ? Colors.error : Colors.onSurfaceVariant}
+              />
+            </TouchableOpacity>
+
+            {recorderState.isRecording && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: 8,
+                }}
+              >
+                <View
+                  style={{
+                    width: 9,
+                    height: 9,
+                    borderRadius: 5,
+                    backgroundColor: 'red',
+                  }}
+                />
+
+                <Text style={{ color: Colors.error, fontWeight: '600' }}>
+                  Recording
+                </Text>
+
+                <Text style={{ color: Colors.onSurface }}>
+                  {Math.floor(recorderState.durationMillis / 1000 / 60)
+                    .toString()
+                    .padStart(2, '0')}
+                  :
+                  {Math.floor((recorderState.durationMillis / 1000) % 60)
+                    .toString()
+                    .padStart(2, '0')}
+                </Text>
+              </View>
+            )}
+
 
             <TextInput
               style={styles.textInput}
@@ -295,10 +425,52 @@ export default function ChatScreen() {
 
       </KeyboardAvoidingView>
 
-
-
-
-
     </SafeAreaView >
   )
+}
+
+
+function VoicePreview({ uri }: { uri: string }) {
+  const player = useAudioPlayer(uri, {
+    downloadFirst: true,
+  });
+  const status = useAudioPlayerStatus(player);
+
+  const handlePlay = async () => {
+    if (status.playing) {
+      player.pause();
+      return;
+    }
+
+    if (status.duration > 0 && status.currentTime >= status.duration) {
+      await player.seekTo(0);
+    }
+
+    player.play();
+  };
+
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 8,
+        gap: 8,
+      }}
+    >
+      <TouchableOpacity onPress={handlePlay}>
+        <Ionicons
+          name={status.playing ? 'pause-circle' : 'play-circle'}
+          size={32}
+          color={Colors.primary}
+        />
+      </TouchableOpacity>
+
+      <Text style={{ color: Colors.onSurface }}>
+        {status.isLoaded
+          ? `${Math.floor(status.currentTime)}s / ${Math.floor(status.duration)}s`
+          : 'Voice message ready to send'}
+      </Text>
+    </View>
+  );
 }
