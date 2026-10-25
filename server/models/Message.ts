@@ -6,7 +6,7 @@ export interface IMessage extends Document {
     conversationId: mongoose.Types.ObjectId;
     text?: string;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video';
+    mediaType?: 'image' | 'video' | 'audio' ;
     read: boolean;
     createdAt: Date;
 }
@@ -17,7 +17,7 @@ const MessageSchema = new Schema<IMessage>({
     conversationId: { type: Schema.Types.ObjectId, ref: 'Conversation', required: true },
     text: { type: String, trim: true },
     mediaUrl: { type: String },
-    mediaType: { type: String, enum: ['image', 'video'] },
+    mediaType: { type: String, enum: ['image', 'video', 'audio'] },
     read: { type: Boolean, default: false },
 }, { timestamps: true }
 );

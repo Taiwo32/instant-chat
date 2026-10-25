@@ -67,13 +67,18 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
     }
 
     let mediaUrl = '';
-    let mediaType: 'image' | 'video' | undefined;
+    let mediaType: 'image' | 'video' | 'audio' | undefined;
 
     if (file) {
         try {
-            const resourceType = file.mimetype.startsWith('video') ? 'video' : 'image';
+            const isAudio = file.mimetype.startsWith('audio');
 
-            mediaType = resourceType;
+            const resourceType =
+                file.mimetype.startsWith('video') || isAudio
+                    ? 'video'
+                    : 'image';
+
+            mediaType = isAudio ? 'audio' : resourceType;
 
             const uploadPromise = new Promise<{ secure_url: string }>((resolve, reject) => {
                 const uploadStream = cloudinary.uploader.upload_stream({ folder: 'instant_chat', resource_type: resourceType }, (error, result) => {
@@ -100,7 +105,7 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
     let conversation;
     if (conversationId) {
         conversation = await Conversation.findOne({ _id: conversationId, participants: { $in: [senderId] } });
-    } else{
+    } else {
         conversation = await findConversation(senderId, receiverId);
         if (!conversation) {
             conversation = await Conversation.create({ participants: [senderId, receiverId] });
@@ -137,9 +142,9 @@ export const getMessage = async (req: AuthRequest, res: Response) => {
     if (!conversation) {
         return res.status(404).json({ success: false, message: 'Conversation not found' });
     }
-    
+
     const messages = await Message.find({ conversationId: conversation._id }).sort({ createdAt: 1 });
-    await Message.updateMany({ conversationId, receiver: userId, read: false}, { read: true } );
+    await Message.updateMany({ conversationId, receiver: userId, read: false }, { read: true });
 
     res.status(200).json({ success: true, messages });
 }
@@ -149,7 +154,7 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
     const { conversationId } = req.params;
 
     try {
-        const conversation = await Conversation.findById( conversationId);
+        const conversation = await Conversation.findById(conversationId);
         if (!conversation) {
             return res.status(404).json({ success: false, message: 'Conversation not found' });
         }
@@ -157,7 +162,7 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
         const isParticipant = conversation.participants.some((p) => String(p) === userId);
         if (!isParticipant) {
             return res.status(403).json({ success: false, message: 'You are not authorized to delete this conversation' });
-        } 
+        }
 
         // notify the other participant before deleting
         await handleConversationEvent(userId, String(conversationId), { type: 'chat_deleted', conversationId });
@@ -165,7 +170,7 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
         // delete all messages in the conversation
         await Message.deleteMany({ conversationId });
         // delete the conversation itself and all associated messages
-        await Conversation.findByIdAndDelete({conversationId });
+        await Conversation.findByIdAndDelete({ conversationId });
 
         res.status(200).json({ success: true, message: 'Conversation deleted successfully' });
     } catch (error) {
