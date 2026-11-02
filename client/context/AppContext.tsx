@@ -44,7 +44,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const [conversations, setConversations] = useState<Conversation[]>([])
     const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null)
-    
+
 
     const [messages, setMessages] = useState<Message[]>([])
     const [userStories, setUserStories] = useState<UserStory[]>([])
@@ -53,7 +53,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
 
     const getTokenRef = useRef(getToken)
-    useEffect(()=> {
+    useEffect(() => {
         getTokenRef.current = getToken;
     }, [getToken])
 
@@ -111,7 +111,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, [signOut]);
 
     const updateUser = useCallback(async (user: User) => {
-        setAuth((prev)=> ({...prev, user }));
+        setAuth((prev) => ({ ...prev, user }));
         // setUsers((prev)=> prev.map((u) => u._id === user._id ? user : u));
     }, []);
 
@@ -154,46 +154,80 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     if (event.type === 'message') {
                         const incoming = event.payload as Message;
                         setMessages((prev) => {
-                            if (prev.length > 0 && prev[0].conversationId === incoming.conversationId) {
-                                return [...prev, incoming]
-                            }
-                            return prev;
-                        });
-
-                        setConversations((prev) => {
-                            const exist = prev.some((c)=> c._id === incoming.conversationId);
-                            if (!exist) {
-                                api.get('/api/messages/conversations')
-                                .then(({data})=>{
-                                    if(data.success) {
-                                        setConversations(data.conversations)
-                                    }
-                                }).catch(console.error);
+                            // Ignore messages belonging to another conversation.
+                            if (
+                                prev.length === 0 ||
+                                prev[0].conversationId !== incoming.conversationId
+                            ) {
                                 return prev;
                             }
 
-                            return prev.map((c)=> c._id === incoming.conversationId ? {...c,
-                                lastMessage: incoming, updatedAt: incoming.createdAt} : c).sort
-                                ((a, b)=> new Date(b.updatedAt).getTime() - new Date(a.updatedAt).
-                                getTime())
+                            // Prevent the same message from being added twice.
+                            const alreadyExists = prev.some(
+                                (msg) => msg._id === incoming._id
+                            );
+
+                            if (alreadyExists) {
+                                return prev;
+                            }
+
+                            return [...prev, incoming];
+                        });
+
+                        setConversations((prev) => {
+                            const exist = prev.some((c) => c._id === incoming.conversationId);
+                            if (!exist) {
+                                api.get('/api/messages/conversations')
+                                    .then(({ data }) => {
+                                        if (data.success) {
+                                            setConversations(data.conversations)
+                                        }
+                                    }).catch(console.error);
+                                return prev;
+                            }
+
+                            return prev.map((c) => c._id === incoming.conversationId ? {
+                                ...c,
+                                lastMessage: incoming, updatedAt: incoming.createdAt
+                            } : c).sort
+                                ((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).
+                                    getTime())
                         })
                     }
+
+
+                    if (event.type === 'message_reaction') {
+                        const { messageId, reactions } = event;
+
+                        if (messageId && Array.isArray(reactions)) {
+                            setMessages((prev) =>
+                                prev.map((msg) =>
+                                    msg._id === messageId
+                                        ? { ...msg, reactions }
+                                        : msg
+                                )
+                            );
+                        }
+                    }
+
 
                     if (event.type === 'typing') {
                         const { senderId, isTyping } = event;
                         if (senderId && isTyping !== undefined) {
-                            setTypingUsers((prev)=> ({...prev, [senderId]: isTyping }))
+                            setTypingUsers((prev) => ({ ...prev, [senderId]: isTyping }))
                         }
                     }
 
                     if (event.type === 'online_status') {
                         const { userId, isOnline } = event;
                         if (userId && isOnline !== undefined) {
-                            setUsers((prev)=> prev.map((u)=>(u._id === userId ? {...u, 
-                            isOnline } : u)));
-                            setConversations((prev)=> prev.map((c)=> {
+                            setUsers((prev) => prev.map((u) => (u._id === userId ? {
+                                ...u,
+                                isOnline
+                            } : u)));
+                            setConversations((prev) => prev.map((c) => {
                                 if (c.participant?._id === userId) {
-                                    return {...c, participant: {...c.participant, isOnline} }
+                                    return { ...c, participant: { ...c.participant, isOnline } }
                                 }
                                 return c;
                             }))
@@ -203,20 +237,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     if (event.type === 'user_update') {
                         const updated = event.user as User;
                         if (updated) {
-                            setUsers((prev)=> prev.map((u)=> (u._id === updated._id ? updated : u)));
-                            setConversations((prev)=>
-                                prev.map((c)=> (c.participant?._id === updated._id ? {...c,
-                                    participant: updated} : c))
+                            setUsers((prev) => prev.map((u) => (u._id === updated._id ? updated : u)));
+                            setConversations((prev) =>
+                                prev.map((c) => (c.participant?._id === updated._id ? {
+                                    ...c,
+                                    participant: updated
+                                } : c))
                             );
-                            setSelectedConversation((prev)=> {
+                            setSelectedConversation((prev) => {
                                 if (prev && prev.participant?._id === updated._id) {
-                                    return {...prev, participant: updated }
+                                    return { ...prev, participant: updated }
                                 }
                                 return prev;
                             })
 
-                            setUserStories((prev)=>prev.map((us) => (us.user._id === updated._id ?
-                                {...us, user: updated } : us)))
+                            setUserStories((prev) => prev.map((us) => (us.user._id === updated._id ?
+                                { ...us, user: updated } : us)))
 
                         }
                     }
@@ -224,20 +260,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     if (event.type === 'chat_deleted') {
                         const { conversationId } = event;
                         if (conversationId) {
-                            setConversations((prev)=> prev.filter((c)=> c._id !== conversationId));
-                            setSelectedConversation((prev)=> (prev?._id === conversationId ? null : prev))
+                            setConversations((prev) => prev.filter((c) => c._id !== conversationId));
+                            setSelectedConversation((prev) => (prev?._id === conversationId ? null : prev))
                         }
                     }
 
                 }
-                ws.onerror = ()=> ws?.close()
+                ws.onerror = () => ws?.close()
             } catch (err) {
                 console.error('WS connect error:', err);
             }
         }
         connectWs()
 
-        return ()=> {
+        return () => {
             isMounted = false;
             ws?.close()
         }
@@ -248,7 +284,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             auth,
             logout,
             updateUser,
-            users, 
+            users,
             setUsers,
             conversations,
             setConversations,
