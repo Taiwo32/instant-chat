@@ -3,7 +3,8 @@ import { AuthRequest } from "../middlewares/auth.js";
 import Conversation from "../models/Conversation.js";
 import cloudinary from "../config/cloudinary.js";
 import { Readable } from "stream";
-import Message from "../models/Message.js";
+import Message, { type ILinkPreview } from "../models/Message.js";
+import { preview } from "linkpeek";
 import { handleConversationEvent } from "../socket/socketManager.js";
 
 // helper: find convo between two user 
@@ -53,6 +54,27 @@ export const getConversations = async (req: AuthRequest, res: Response) => {
         return { _id: c._id, isGroup: false, participant: other, lastMessage: c.lastMessage, updatedAt: c.updatedAt };
     });
     res.status(200).json({ success: true, conversations: shaped });
+}
+
+// url extraction helper function
+function extractFirstUrl(text?: string): string | null {
+    const match = text?.match(/https?:\/\/[^\s<>"']+/i);
+
+    if (!match) return null;
+
+    const url = match[0].replace(/[),.!?;:]+$/g, '');
+
+    try {
+        const parsedUrl = new URL(url);
+
+        if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+            return null;
+        }
+
+        return parsedUrl.toString();
+    } catch {
+        return null;
+    }
 }
 
 //send a message 
@@ -116,6 +138,35 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
         return res.status(404).json({ success: false, message: 'Conversation not found' });
     }
 
+    let linkPreview: ILinkPreview | undefined;
+
+    const linkUrl = extractFirstUrl(text);
+
+    if (linkUrl) {
+        try {
+            const metadata = await preview(linkUrl, {
+                timeout: 5000,
+                maxBytes: 30000,
+            });
+
+            if (
+                metadata.statusCode >= 200 &&
+                metadata.statusCode < 300 &&
+                (metadata.title || metadata.description || metadata.image)
+            ) {
+                linkPreview = {
+                    url: metadata.canonicalUrl || metadata.url || linkUrl,
+                    title: metadata.title,
+                    description: metadata.description,
+                    image: metadata.image,
+                    siteName: metadata.siteName || new URL(linkUrl).hostname,
+                };
+            }
+        } catch (error) {
+            console.warn('Link preview extraction failed:', error);
+        }
+    }
+
     const message = await Message.create({
         sender: senderId,
         receiver: receiverId || conversation.participants.find((p) => String(p) !== senderId),
@@ -123,6 +174,7 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
         text: text?.trim(),
         mediaUrl: mediaUrl || undefined,
         mediaType,
+        linkPreview,
     });
 
     conversation.lastMessage = message._id as any;
@@ -148,6 +200,92 @@ export const getMessage = async (req: AuthRequest, res: Response) => {
 
     res.status(200).json({ success: true, messages });
 }
+
+// add a reaction to a message
+export const addReaction = async (req: AuthRequest, res: Response) => {
+    try {
+        const userId = req.user!.id;
+        const { messageId } = req.params;
+        const { emoji } = req.body;
+
+        const allowedEmojis = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
+
+        if (!allowedEmojis.includes(emoji)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid reaction emoji',
+            });
+        }
+
+        const message = await Message.findById(messageId);
+
+        if (!message) {
+            return res.status(404).json({
+                success: false,
+                message: 'Message not found',
+            });
+        }
+
+        // Confirm that the user belongs to this conversation.
+        const conversation = await Conversation.findOne({
+            _id: message.conversationId,
+            participants: { $in: [userId] },
+        });
+
+        if (!conversation) {
+            return res.status(403).json({
+                success: false,
+                message: 'You are not authorized to react to this message',
+            });
+        }
+
+        const existingReactionIndex = message.reactions.findIndex(
+            (reaction) => reaction.userId === userId
+        );
+
+        if (existingReactionIndex !== -1) {
+            const existingReaction = message.reactions[existingReactionIndex];
+
+            if (existingReaction.emoji === emoji) {
+                // Tapping the same emoji removes the reaction.
+                message.reactions.splice(existingReactionIndex, 1);
+            } else {
+                // Selecting another emoji replaces the previous reaction.
+                existingReaction.emoji = emoji;
+            }
+        } else {
+            message.reactions.push({ userId, emoji });
+        }
+
+        await message.save();
+
+        // Notify the other participant about the updated reaction.
+        await handleConversationEvent(
+            userId,
+            String(message.conversationId),
+            {
+                type: 'message_reaction',
+                messageId: String(message._id),
+                conversationId: String(message.conversationId),
+                reactions: message.reactions,
+            }
+        );
+
+        return res.status(200).json({
+            success: true,
+            message,
+        });
+
+    } catch (error) {
+        console.error('Add reaction error:', error);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to update reaction',
+        });
+    }
+};
+
 //delete a conversation 
 export const deleteConversation = async (req: AuthRequest, res: Response) => {
     const userId = req.user!.id;
@@ -170,7 +308,7 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
         // delete all messages in the conversation
         await Message.deleteMany({ conversationId });
         // delete the conversation itself and all associated messages
-        await Conversation.findByIdAndDelete({ conversationId });
+        await Conversation.findByIdAndDelete( conversationId );
 
         res.status(200).json({ success: true, message: 'Conversation deleted successfully' });
     } catch (error) {

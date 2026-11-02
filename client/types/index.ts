@@ -9,6 +9,19 @@ export interface User {
     lastSeen: string;
 }
 
+export interface LinkPreview {
+    url: string;
+    title: string | null;
+    description: string | null;
+    image: string | null;
+    siteName: string;
+}
+
+export interface MessageReaction {
+    userId: string;
+    emoji: string;
+}
+
 export interface Message {
     _id: string;
     sender: string;
@@ -19,6 +32,8 @@ export interface Message {
     read: boolean;
     createdAt: string;
     conversationId: string;
+    linkPreview?: LinkPreview;
+    reactions?: MessageReaction[];
 }
 
 export interface Conversation {

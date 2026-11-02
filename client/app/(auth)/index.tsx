@@ -22,6 +22,7 @@ export default function AuthScreen() {
     const [handle, setHandle] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
+    const [showPassword, setShowPassword] = useState(false);
     const [verificationCode, setVerificationCode] = useState('')
     const [loading, setLoading] = useState(false)
     const [verifying, setVerifying] = useState(false)
@@ -31,8 +32,8 @@ export default function AuthScreen() {
 
     const handleSubmit = async () => {
         if (!email.trim() || !password.trim()) return Alert.alert('Validation', 'Please fill in all fields')
-        if (mode === 'register' && (!name.trim() || !handle.trim())) return Alert.alert('Validation', 'Please fill in all fields')    
-            
+        if (mode === 'register' && (!name.trim() || !handle.trim())) return Alert.alert('Validation', 'Please fill in all fields')
+
         setLoading(true)
         try {
             if (mode === 'login') {
@@ -42,12 +43,12 @@ export default function AuthScreen() {
                     password,
                 });
 
-                if(result.error){
+                if (result.error) {
                     throw result.error;
                 }
 
-                if(signIn.status === 'complete'){
-                    await setActive({ session: signIn.createdSessionId});
+                if (signIn.status === 'complete') {
+                    await setActive({ session: signIn.createdSessionId });
                     router.replace('/(tabs)');
                 } else if (signIn.status === 'needs_first_factor' && signIn.emailCode) {
                     await signIn.emailCode.sendCode();
@@ -57,28 +58,28 @@ export default function AuthScreen() {
                     await signIn.mfa.sendEmailCode();
                     setVerifyingMode('login_mfa');
                     setVerifying(true);
-                } else if (signIn.status === 'needs_client_trust'){
+                } else if (signIn.status === 'needs_client_trust') {
                     const emailCodeFactor = signIn.supportedSecondFactors?.find(
                         (factor) => factor.strategy === 'email_code'
                     );
-                    
+
                     if (emailCodeFactor) {
                         await signIn.mfa.sendEmailCode();
                         setVerifyingMode('login_mfa');
                         setVerifying(true)
-                    } else{
+                    } else {
                         Alert.alert(
                             'Verification unavailable',
                             'No supported email verification method was found'
                         )
                     }
                 }
-            }else{
+            } else {
                 if (!signUp) return;
 
                 const spaceIdx = name.trim().indexOf(' ');
                 const firstName = spaceIdx !== -1 ? name.trim().substring(0, spaceIdx) : name.trim();
-                const lastName = spaceIdx !== -1 ?  name.trim().substring(spaceIdx + 1) : '';
+                const lastName = spaceIdx !== -1 ? name.trim().substring(spaceIdx + 1) : '';
 
                 const result = await signUp.create({
                     emailAddress: email,
@@ -101,9 +102,9 @@ export default function AuthScreen() {
             }
         } catch (err: any) {
             console.log(
-        'CLERK AUTH ERROR:',
-        JSON.stringify(err, null, 2)
-    );
+                'CLERK AUTH ERROR:',
+                JSON.stringify(err, null, 2)
+            );
             Alert.alert('Authentication Error', err?.errors?.[0]?.message || err?.message || 'Something went wrong')
         } finally {
             setLoading(false)
@@ -111,53 +112,53 @@ export default function AuthScreen() {
     }
 
     const handleVerify = async () => {
-       if (!verificationCode.trim()) return Alert.alert('Validation', 'Please enter the verification code')
+        if (!verificationCode.trim()) return Alert.alert('Validation', 'Please enter the verification code')
 
-       setLoading(true)
-       try {
-        if (verifyingMode === 'register') {
-            if (!signUp) return;
-            const result = await signUp.verifications.verifyEmailCode({
-                code: verificationCode
-            })
-
-            if (result.error) {
-                throw result.error;
-            }
-
-            if (signUp.status === 'complete') {
-                await setActive({ session: signUp.createdSessionId });
-                router.replace('/(tabs)');
-            }else{
-                Alert.alert('Verification failed', 'Please check the code and try again.')
-            }
-        }else{
-            if (!signIn) return;
-            if (verifyingMode === 'login_mfa') {
-                await signIn.mfa.verifyEmailCode({
+        setLoading(true)
+        try {
+            if (verifyingMode === 'register') {
+                if (!signUp) return;
+                const result = await signUp.verifications.verifyEmailCode({
                     code: verificationCode
                 })
-            }else{
-                await signIn.emailCode.verifyCode({
-                    code: verificationCode
-                })
+
+                if (result.error) {
+                    throw result.error;
+                }
+
+                if (signUp.status === 'complete') {
+                    await setActive({ session: signUp.createdSessionId });
+                    router.replace('/(tabs)');
+                } else {
+                    Alert.alert('Verification failed', 'Please check the code and try again.')
+                }
+            } else {
+                if (!signIn) return;
+                if (verifyingMode === 'login_mfa') {
+                    await signIn.mfa.verifyEmailCode({
+                        code: verificationCode
+                    })
+                } else {
+                    await signIn.emailCode.verifyCode({
+                        code: verificationCode
+                    })
+                }
+                if (signIn.status === 'complete') {
+                    await setActive({ session: signIn.createdSessionId });
+                    router.replace('/(tabs)');
+                } else {
+                    Alert.alert('Verification failed', 'Please check the code and try again.')
+                }
             }
-            if (signIn.status === 'complete') {
-                await setActive({ session: signIn.createdSessionId });
-                router.replace('/(tabs)');
-            }else{
-                Alert.alert('Verification failed', 'Please check the code and try again.')
-            }
+        } catch (err: any) {
+            console.log(
+                'CLERK AUTH ERROR:',
+                JSON.stringify(err, null, 2)
+            );
+            Alert.alert('Verification Error', err?.errors?.[0]?.message || err?.message || 'Something went wrong')
+        } finally {
+            setLoading(false)
         }
-       } catch (err: any) {
-        console.log(
-        'CLERK AUTH ERROR:',
-        JSON.stringify(err, null, 2)
-    );
-        Alert.alert('Verification Error', err?.errors?.[0]?.message || err?.message || 'Something went wrong')
-       }finally{
-        setLoading(false)
-       }
     }
     const svgMarkup = `<svg width="63" height="70" viewBox="0 0 63 70" fill="none" xmlns="http://www.w3.org/2000/svg">
   <path d="M33.817 52.382c0-15.988 12.96-28.948 28.948-28.948v17.585c0 15.987-12.96 28.948-28.948 28.948zm-4.869 0c0-15.988-12.96-28.948-28.948-28.948v17.585c0 15.987 12.96 28.948 28.948 28.948z" fill="#fff"/>
@@ -314,19 +315,39 @@ export default function AuthScreen() {
 
                         </View>
 
+
                         <View style={styles.field}>
                             <Text style={styles.fieldLabel}>Password</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="*******"
-                                value={password}
-                                onChangeText={setPassword}
-                                placeholderTextColor={Colors.outlineVariant}
-                                secureTextEntry
-                            />
+
+                            <View style={{ position: 'relative', justifyContent: 'center' }}>
+                                <TextInput
+                                    style={[styles.input, { paddingRight: 45 }]}
+                                    placeholder="*******"
+                                    value={password}
+                                    onChangeText={setPassword}
+                                    placeholderTextColor={Colors.outlineVariant}
+                                    secureTextEntry={!showPassword}
+                                />
+
+                                <TouchableOpacity
+                                    onPress={() => setShowPassword(prev => !prev)}
+                                    style={{
+                                        position: 'absolute',
+                                        right: 12,
+                                        padding: 5,
+                                    }}
+                                >
+                                    <Ionicons
+                                        name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                                        size={20}
+                                        color={Colors.outlineVariant}
+                                    />
+                                </TouchableOpacity>
+                            </View>
                         </View>
 
-                        
+
+
 
                         {/* toggle mode */}
                         <View style={styles.toggleRow}>
