@@ -34,6 +34,17 @@ export interface Message {
     conversationId: string;
     linkPreview?: LinkPreview;
     reactions?: MessageReaction[];
+
+    replyTo?: {
+        _id: string;
+        sender: string;
+        text?: string;
+        mediaUrl?: string;
+        mediaType?: "image" | "video" | "audio";
+    } | null;
+    
+    isEdited?: boolean;
+    editedAt?: string | null;
 }
 
 export interface Conversation {

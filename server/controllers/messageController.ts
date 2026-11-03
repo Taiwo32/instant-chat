@@ -6,6 +6,7 @@ import { Readable } from "stream";
 import Message, { type ILinkPreview } from "../models/Message.js";
 import { preview } from "linkpeek";
 import { handleConversationEvent } from "../socket/socketManager.js";
+import mongoose from "mongoose";
 
 // helper: find convo between two user 
 async function findConversation(userId: string, otherId: string) {
@@ -80,11 +81,14 @@ function extractFirstUrl(text?: string): string | null {
 //send a message 
 export const sendMessage = async (req: AuthRequest, res: Response) => {
     const senderId = req.user!.id;
-    const { receiverId, conversationId, text, } = req.body;
-    const file = req.file; // Assuming you're using multer for file uploads
+    const { receiverId, conversationId, text, replyTo } = req.body;
+    const file = req.file;
 
     if ((!receiverId && !conversationId) || (!text?.trim() && !file)) {
-        res.status(400).json({ success: false, message: 'receiverId/conversationId and (text or file) are required' });
+        res.status(400).json({
+            success: false,
+            message: 'receiverId/conversationId and (text or file) are required'
+        });
         return;
     }
 
@@ -103,39 +107,84 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
             mediaType = isAudio ? 'audio' : resourceType;
 
             const uploadPromise = new Promise<{ secure_url: string }>((resolve, reject) => {
-                const uploadStream = cloudinary.uploader.upload_stream({ folder: 'instant_chat', resource_type: resourceType }, (error, result) => {
-                    if (error) {
-                        reject(error);
-                    } else {
-                        resolve(result as any);
+                const uploadStream = cloudinary.uploader.upload_stream(
+                    { folder: 'instant_chat', resource_type: resourceType },
+                    (error, result) => {
+                        if (error) {
+                            reject(error);
+                        } else {
+                            resolve(result as any);
+                        }
                     }
-                });
-                const readableStream = new Readable()
-                readableStream.push(file.buffer);
-                readableStream.push(null); // Signal the end of the stream
-                readableStream.pipe(uploadStream);
+                );
 
+                const readableStream = new Readable();
+                readableStream.push(file.buffer);
+                readableStream.push(null);
+                readableStream.pipe(uploadStream);
             });
+
             const result = await uploadPromise;
             mediaUrl = result.secure_url;
+
         } catch (err) {
             console.error('Cloudinary Upload Error:', err);
-            return res.status(500).json({ success: false, message: 'Failed to upload media' });
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to upload media'
+            });
         }
     }
 
     let conversation;
+
     if (conversationId) {
-        conversation = await Conversation.findOne({ _id: conversationId, participants: { $in: [senderId] } });
+        conversation = await Conversation.findOne({
+            _id: conversationId,
+            participants: { $in: [senderId] }
+        });
     } else {
         conversation = await findConversation(senderId, receiverId);
+
         if (!conversation) {
-            conversation = await Conversation.create({ participants: [senderId, receiverId] });
+            conversation = await Conversation.create({
+                participants: [senderId, receiverId]
+            });
         }
     }
 
     if (!conversation) {
-        return res.status(404).json({ success: false, message: 'Conversation not found' });
+        return res.status(404).json({
+            success: false,
+            message: 'Conversation not found'
+        });
+    }
+
+    // Validate the message being replied to.
+    let replyToMessage;
+
+    if (replyTo) {
+        if (
+            typeof replyTo !== 'string' ||
+            !mongoose.isValidObjectId(replyTo)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid reply message ID'
+            });
+        }
+
+        replyToMessage = await Message.findOne({
+            _id: replyTo,
+            conversationId: conversation._id
+        });
+
+        if (!replyToMessage) {
+            return res.status(404).json({
+                success: false,
+                message: 'Original message not found in this conversation'
+            });
+        }
     }
 
     let linkPreview: ILinkPreview | undefined;
@@ -169,22 +218,28 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 
     const message = await Message.create({
         sender: senderId,
-        receiver: receiverId || conversation.participants.find((p) => String(p) !== senderId),
+        receiver: receiverId || conversation.participants.find(
+            (p) => String(p) !== senderId
+        ),
         conversationId: conversation._id,
         text: text?.trim(),
         mediaUrl: mediaUrl || undefined,
         mediaType,
         linkPreview,
+        replyTo: replyToMessage?._id || undefined,
     });
 
     conversation.lastMessage = message._id as any;
     conversation.updatedAt = new Date();
+
     await conversation.save();
 
-    res.status(200).json({ success: true, message });
+    res.status(200).json({
+        success: true,
+        message
+    });
+};
 
-
-}
 // get all message in  conversation
 export const getMessage = async (req: AuthRequest, res: Response) => {
     const userId = req.user!.id;
@@ -195,7 +250,7 @@ export const getMessage = async (req: AuthRequest, res: Response) => {
         return res.status(404).json({ success: false, message: 'Conversation not found' });
     }
 
-    const messages = await Message.find({ conversationId: conversation._id }).sort({ createdAt: 1 });
+    const messages = await Message.find({ conversationId: conversation._id }).populate('replyTo', 'sender text mediaUrl mediaType createdAt').sort({ createdAt: 1 });
     await Message.updateMany({ conversationId, receiver: userId, read: false }, { read: true });
 
     res.status(200).json({ success: true, messages });
@@ -282,6 +337,134 @@ export const addReaction = async (req: AuthRequest, res: Response) => {
         return res.status(500).json({
             success: false,
             message: 'Failed to update reaction',
+        });
+    }
+};
+
+
+// edit a text message
+export const editMessage = async (req: AuthRequest, res: Response) => {
+    try {
+        const userId = req.user!.id;
+        const { messageId } = req.params;
+        const { text } = req.body;
+
+        if (!mongoose.isValidObjectId(messageId)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid message ID'
+            });
+        }
+
+        if (typeof text !== 'string' || !text.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: 'Message text cannot be empty'
+            });
+        }
+
+        const message = await Message.findById(messageId);
+
+        if (!message) {
+            return res.status(404).json({
+                success: false,
+                message: 'Message not found'
+            });
+        }
+
+        // Only the original sender can edit their message.
+        if (message.sender !== userId) {
+            return res.status(403).json({
+                success: false,
+                message: 'You can only edit your own messages'
+            });
+        }
+
+        // Confirm the user still belongs to this conversation.
+        const conversation = await Conversation.findOne({
+            _id: message.conversationId,
+            participants: { $in: [userId] }
+        });
+
+        if (!conversation) {
+            return res.status(403).json({
+                success: false,
+                message: 'You are not authorized to edit this message'
+            });
+        }
+
+        // This endpoint edits text messages, not media-only messages.
+        if (!message.text) {
+            return res.status(400).json({
+                success: false,
+                message: 'Only text messages can be edited'
+            });
+        }
+
+        const updatedText = text.trim();
+
+        // Rebuild the link preview so it matches the edited text.
+        let updatedLinkPreview: ILinkPreview | undefined;
+        const linkUrl = extractFirstUrl(updatedText);
+
+        if (linkUrl) {
+            try {
+                const metadata = await preview(linkUrl, {
+                    timeout: 5000,
+                    maxBytes: 30000
+                });
+
+                if (
+                    metadata.statusCode >= 200 &&
+                    metadata.statusCode < 300 &&
+                    (metadata.title || metadata.description || metadata.image)
+                ) {
+                    updatedLinkPreview = {
+                        url: metadata.canonicalUrl || metadata.url || linkUrl,
+                        title: metadata.title,
+                        description: metadata.description,
+                        image: metadata.image,
+                        siteName: metadata.siteName || new URL(linkUrl).hostname
+                    };
+                }
+            } catch (error) {
+                console.warn('Edited message link preview extraction failed:', error);
+            }
+        }
+
+        message.text = updatedText;
+        message.linkPreview = updatedLinkPreview;
+        message.isEdited = true;
+        message.editedAt = new Date();
+
+        await message.save();
+
+        // Notify the other participant so their chat updates immediately.
+        await handleConversationEvent(
+            userId,
+            String(message.conversationId),
+            {
+                type: 'message_edited',
+                messageId: String(message._id),
+                conversationId: String(message.conversationId),
+                text: message.text,
+                linkPreview: message.linkPreview,
+                isEdited: message.isEdited,
+                editedAt: message.editedAt
+            }
+        );
+
+        return res.status(200).json({
+            success: true,
+            message
+        });
+
+    } catch (error) {
+        console.error('Edit message error:', error);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to edit message'
         });
     }
 };

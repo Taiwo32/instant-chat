@@ -71,12 +71,74 @@ function BubbleContent({
     onLongPress: (message: Message) => void;
     onReactionPress: (messageId: string, emoji: string) => void;
 }) {
+    const replySenderLabel = msg.replyTo
+        ? msg.replyTo.sender === msg.sender
+            ? (isMine ? 'You' : 'Them')
+            : (isMine ? 'Them' : 'You')
+        : '';
+
+    const replyPreviewText = msg.replyTo
+        ? msg.replyTo.text?.trim() ||
+          (msg.replyTo.mediaType === 'image'
+              ? '📷 Photo'
+              : msg.replyTo.mediaType === 'video'
+                  ? '🎥 Video'
+                  : msg.replyTo.mediaType === 'audio'
+                      ? '🎤 Voice message'
+                      : 'Message')
+        : '';
+
     return (
         <Pressable
             onLongPress={() => onLongPress(msg)}
             delayLongPress={350}
         >
             <View>
+
+                {/* Reply preview */}
+                {msg.replyTo && (
+                    <View
+                        style={{
+                            marginBottom: 8,
+                            paddingVertical: 7,
+                            paddingHorizontal: 9,
+                            borderLeftWidth: 3,
+                            borderLeftColor: isMine
+                                ? '#FFFFFF'
+                                : Colors.primary,
+                            borderRadius: 6,
+                            backgroundColor: isMine
+                                ? 'rgba(0,0,0,0.12)'
+                                : 'rgba(0,0,0,0.05)',
+                        }}
+                    >
+                        <Text
+                            style={{
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: isMine
+                                    ? '#FFFFFF'
+                                    : Colors.primary,
+                                marginBottom: 3,
+                            }}
+                        >
+                            {replySenderLabel}
+                        </Text>
+
+                        <Text
+                            numberOfLines={2}
+                            style={{
+                                fontSize: 12,
+                                color: isMine
+                                    ? '#EEEEEE'
+                                    : Colors.onSurfaceVariant,
+                            }}
+                        >
+                            {replyPreviewText}
+                        </Text>
+                    </View>
+                )}
+
                 {/* Media */}
                 {msg.mediaUrl && (
                     <View style={styles.mediaWrapper}>
@@ -236,6 +298,20 @@ function BubbleContent({
                         isMine ? styles.footerRight : styles.footerLeft,
                     ]}
                 >
+                    {msg.isEdited && (
+                        <Text
+                            style={{
+                                fontSize: 10,
+                                fontStyle: 'italic',
+                                color: isMine
+                                    ? '#EEEEEE'
+                                    : Colors.onSurfaceVariant,
+                            }}
+                        >
+                            Edited
+                        </Text>
+                    )}
+
                     <Text
                         style={[
                             styles.timeText,
@@ -274,6 +350,17 @@ function AudioPlayer({ uri }: { uri: string }) {
 
     const status = useAudioPlayerStatus(player);
     const [playbackRate, setPlaybackRate] = useState(1);
+    const [waveformWidth, setWaveformWidth] = useState(0);
+    const [isSeeking, setIsSeeking] = useState(false);
+    const [seekProgress, setSeekProgress] = useState(0);
+
+    // Decorative waveform bars. These are not extracted from the audio file.
+    const waveformBars = [
+        9, 15, 22, 13, 27, 18, 31, 21, 12, 25,
+        17, 29, 14, 23, 32, 19, 11, 26, 16, 30,
+        20, 12, 24, 17, 28, 14, 22, 10, 19, 27,
+        15, 23, 12, 30, 18, 25,
+    ];
 
     const changePlaybackRate = () => {
         const nextRate =
@@ -292,6 +379,8 @@ function AudioPlayer({ uri }: { uri: string }) {
             ? Math.min(status.currentTime / status.duration, 1)
             : 0;
 
+    const displayedProgress = isSeeking ? seekProgress : progress;
+
     const handlePlayPause = async () => {
         if (status.playing) {
             player.pause();
@@ -307,23 +396,46 @@ function AudioPlayer({ uri }: { uri: string }) {
         }
     };
 
-    const seekAudio = async (event: any) => {
-        if (status.duration <= 0) return;
+    const getProgressFromEvent = (event: any) => {
+        if (!waveformWidth || status.duration <= 0) return null;
 
-        const { locationX } = event.nativeEvent;
-        const width = event.currentTarget?.clientWidth;
+        const locationX = event.nativeEvent.locationX;
+        return Math.max(0, Math.min(locationX / waveformWidth, 1));
+    };
 
-        if (!width || width <= 0) return;
+    const updateSeekPreview = (event: any) => {
+        const nextProgress = getProgressFromEvent(event);
+        if (nextProgress === null) return;
 
-        const nextTime =
-            Math.max(0, Math.min(locationX / width, 1)) *
-            status.duration;
+        setIsSeeking(true);
+        setSeekProgress(nextProgress);
+    };
 
-        await player.seekTo(nextTime);
+    const finishSeeking = async (event: any) => {
+        const nextProgress = getProgressFromEvent(event);
+        setIsSeeking(false);
+
+        if (nextProgress === null) return;
+
+        try {
+            await player.seekTo(nextProgress * status.duration);
+        } catch (error) {
+            console.error('Audio seek failed:', error);
+        }
+    };
+
+    const formatAudioTime = (seconds: number) => {
+        if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+
+        const totalSeconds = Math.floor(seconds);
+        const minutes = Math.floor(totalSeconds / 60);
+        const remainingSeconds = totalSeconds % 60;
+
+        return `${minutes}:${String(remainingSeconds).padStart(2, '0')}`;
     };
 
     return (
-        <View style={{ width: 220, padding: 8, gap: 8 }}>
+        <View style={{ width: 240, padding: 8, gap: 8 }}>
             <View
                 style={{
                     flexDirection: 'row',
@@ -343,9 +455,9 @@ function AudioPlayer({ uri }: { uri: string }) {
                     />
                 </TouchableOpacity>
 
-                <Text>
+                <Text style={{ flex: 1, fontSize: 12 }}>
                     {status.isLoaded
-                        ? `${Math.floor(status.currentTime)}s / ${Math.floor(status.duration)}s`
+                        ? `${formatAudioTime(status.currentTime)} / ${formatAudioTime(status.duration)}`
                         : 'Voice message'}
                 </Text>
 
@@ -368,23 +480,42 @@ function AudioPlayer({ uri }: { uri: string }) {
             </View>
 
             <View
-                onStartShouldSetResponder={() => true}
-                onResponderRelease={seekAudio}
+                onLayout={(event) => {
+                    setWaveformWidth(event.nativeEvent.layout.width);
+                }}
+                onStartShouldSetResponder={() => status.duration > 0}
+                onMoveShouldSetResponder={() => status.duration > 0}
+                onResponderGrant={updateSeekPreview}
+                onResponderMove={updateSeekPreview}
+                onResponderRelease={finishSeeking}
+                onResponderTerminate={() => setIsSeeking(false)}
                 style={{
-                    height: 6,
-                    backgroundColor: '#D8D8D8',
-                    borderRadius: 3,
-                    overflow: 'hidden',
+                    height: 38,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 3,
+                    paddingVertical: 2,
                 }}
             >
-                <View
-                    style={{
-                        width: `${progress * 100}%`,
-                        height: '100%',
-                        backgroundColor: Colors.primary,
-                        borderRadius: 3,
-                    }}
-                />
+                {waveformBars.map((barHeight, index) => {
+                    const barProgress = (index + 1) / waveformBars.length;
+                    const isPlayed = barProgress <= displayedProgress;
+
+                    return (
+                        <View
+                            key={index}
+                            style={{
+                                flex: 1,
+                                height: barHeight,
+                                borderRadius: 3,
+                                backgroundColor: isPlayed
+                                    ? Colors.primary
+                                    : '#BFC4CC',
+                            }}
+                        />
+                    );
+                })}
             </View>
         </View>
     );

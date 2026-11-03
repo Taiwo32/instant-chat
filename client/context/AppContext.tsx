@@ -210,6 +210,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                         }
                     }
 
+                    if (event.type === 'message_edited') {
+                        const {
+                            messageId,
+                            text,
+                            linkPreview,
+                            isEdited,
+                            editedAt
+                        } = event as any;
+
+                        if (messageId) {
+                            setMessages((prev) =>
+                                prev.map((msg) =>
+                                    msg._id === messageId
+                                        ? {
+                                            ...msg,
+                                            text,
+                                            linkPreview,
+                                            isEdited,
+                                            editedAt
+                                        }
+                                        : msg
+                                )
+                            );
+                        }
+                    }
+
 
                     if (event.type === 'typing') {
                         const { senderId, isTyping } = event;
