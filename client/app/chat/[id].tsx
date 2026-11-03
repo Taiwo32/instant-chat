@@ -60,6 +60,10 @@ export default function ChatScreen() {
     const [text, setText] = useState('');
     const [reactionMessageId, setReactionMessageId] =
         useState<string | null>(null);
+    const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+    const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+    const [editingText, setEditingText] = useState('');
+    const [savingEdit, setSavingEdit] = useState(false);
 
     const reactionEmojis = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
 
@@ -163,6 +167,9 @@ export default function ChatScreen() {
     useEffect(() => {
         if (!id) return;
 
+        // A reply selection belongs to one conversation only.
+        setReplyingTo(null);
+        setReactionMessageId(null);
         setLoading(true);
 
         const fetchMessages = () => {
@@ -311,6 +318,113 @@ export default function ChatScreen() {
         setReactionMessageId(null);
     };
 
+    // Reply to the message currently selected in the reaction menu.
+    const handleReplySelected = () => {
+        if (!selectedReactionMessage) return;
+
+        setReplyingTo(selectedReactionMessage);
+        closeReactionPicker();
+    };
+
+    // Start editing one of your own text messages.
+    const handleEditSelected = () => {
+        if (
+            !selectedReactionMessage ||
+            selectedReactionMessage.sender !== auth.user?._id ||
+            !selectedReactionMessage.text?.trim()
+        ) {
+            return;
+        }
+
+        setEditingMessageId(selectedReactionMessage._id);
+        setEditingText(selectedReactionMessage.text);
+        closeReactionPicker();
+    };
+
+    // Close the edit dialog without saving.
+    const cancelEdit = () => {
+        if (savingEdit) return;
+
+        setEditingMessageId(null);
+        setEditingText('');
+    };
+
+    // Save the edited message through the existing backend endpoint.
+    const saveEditedMessage = async () => {
+        if (!editingMessageId) return;
+
+        const updatedText = editingText.trim();
+
+        if (!updatedText) {
+            Alert.alert('Empty message', 'Message text cannot be empty.');
+            return;
+        }
+
+        try {
+            setSavingEdit(true);
+
+            const { data } = await api.put<{
+                success: boolean;
+                message: Message;
+            }>(`/api/messages/${editingMessageId}/edit`, {
+                text: updatedText,
+            });
+
+            if (!data.success || !data.message) {
+                throw new Error('The message could not be updated.');
+            }
+
+            setMessages((prev) =>
+                prev.map((msg) =>
+                    msg._id === editingMessageId
+                        ? {
+                            ...msg,
+                            text: data.message.text ?? updatedText,
+                            linkPreview: data.message.linkPreview,
+                            isEdited: data.message.isEdited ?? true,
+                            editedAt:
+                                data.message.editedAt ??
+                                new Date().toISOString(),
+                        }
+                        : msg
+                )
+            );
+
+            setEditingMessageId(null);
+            setEditingText('');
+        } catch (error: any) {
+            console.error('Edit message error:', error);
+
+            Alert.alert(
+                'Edit Error',
+                error?.response?.data?.message ||
+                error?.message ||
+                'Failed to edit message.'
+            );
+        } finally {
+            setSavingEdit(false);
+        }
+    };
+
+    // Keep the reply preview short and readable.
+    const getReplyPreviewText = (message: Message) => {
+        if (message.text?.trim()) return message.text.trim();
+
+        if (message.mediaType === 'image') return 'Photo';
+        if (message.mediaType === 'video') return 'Video';
+        if (message.mediaType === 'audio') return 'Voice message';
+
+        if (message.linkPreview?.title) {
+            return message.linkPreview.title;
+        }
+
+        if (message.linkPreview?.url) {
+            return message.linkPreview.url;
+        }
+
+        return 'Message';
+    };
+
     // Copy selected message
     const copySelectedMessage = async () => {
         if (!selectedReactionMessage) return;
@@ -378,6 +492,10 @@ export default function ChatScreen() {
 
             formData.append('receiverId', partner!._id);
 
+            if (replyingTo?._id) {
+                formData.append('replyTo', replyingTo._id);
+            }
+
             if (text.trim()) {
                 formData.append('text', text.trim());
             }
@@ -403,7 +521,20 @@ export default function ChatScreen() {
             });
 
             if (data.success) {
-                setMessages((prev) => [...prev, data.message]);
+                const sentMessage: Message = {
+                    ...data.message,
+                    replyTo: replyingTo
+                        ? {
+                            _id: replyingTo._id,
+                            sender: replyingTo.sender,
+                            text: replyingTo.text,
+                            mediaUrl: replyingTo.mediaUrl,
+                            mediaType: replyingTo.mediaType,
+                        }
+                        : undefined,
+                };
+
+                setMessages((prev) => [...prev, sentMessage]);
 
                 const target = {
                     receiverId: partner!._id,
@@ -412,11 +543,12 @@ export default function ChatScreen() {
                 sendWsEvent({
                     type: 'message',
                     ...target,
-                    payload: data.message,
+                    payload: sentMessage,
                 });
 
                 setText('');
                 setMediaUri(null);
+                setReplyingTo(null);
             }
         } catch (err: any) {
             Alert.alert(
@@ -623,6 +755,57 @@ export default function ChatScreen() {
 
                 {/* Input bar */}
                 <View style={styles.inputBar}>
+                    {/* Reply preview */}
+                    {replyingTo && (
+                        <View
+                            style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                marginHorizontal: 10,
+                                marginBottom: 8,
+                                paddingVertical: 8,
+                                paddingHorizontal: 10,
+                                borderLeftWidth: 3,
+                                borderLeftColor: Colors.primary,
+                                borderRadius: 8,
+                                backgroundColor: 'rgba(0,0,0,0.045)',
+                            }}
+                        >
+                            <View style={{ flex: 1, gap: 2 }}>
+                                <Text
+                                    style={{
+                                        color: Colors.primary,
+                                        fontSize: 12,
+                                        fontWeight: '700',
+                                    }}
+                                >
+                                    Replying to {replyingTo.sender === auth.user?._id ? 'yourself' : partner?.name || 'message'}
+                                </Text>
+                                <Text
+                                    numberOfLines={1}
+                                    style={{
+                                        color: Colors.onSurfaceVariant,
+                                        fontSize: 13,
+                                    }}
+                                >
+                                    {getReplyPreviewText(replyingTo)}
+                                </Text>
+                            </View>
+
+                            <TouchableOpacity
+                                onPress={() => setReplyingTo(null)}
+                                hitSlop={8}
+                                style={{ padding: 4, marginLeft: 8 }}
+                            >
+                                <Ionicons
+                                    name="close-circle"
+                                    size={20}
+                                    color={Colors.onSurfaceVariant}
+                                />
+                            </TouchableOpacity>
+                        </View>
+                    )}
+
                     {/* Media preview */}
                     {mediaUri && (
                         <View style={styles.mediaPreview}>
@@ -861,6 +1044,32 @@ export default function ChatScreen() {
                                 borderTopColor: '#EEEEEE',
                             }}
                         >
+                            {selectedReactionMessage && (
+                                <TouchableOpacity
+                                    onPress={handleReplySelected}
+                                    style={{
+                                        flexDirection: 'row',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        padding: 6,
+                                    }}
+                                >
+                                    <Ionicons
+                                        name="arrow-undo-outline"
+                                        size={18}
+                                        color={Colors.onSurface}
+                                    />
+                                    <Text
+                                        style={{
+                                            color: Colors.onSurface,
+                                            fontWeight: '600',
+                                        }}
+                                    >
+                                        Reply
+                                    </Text>
+                                </TouchableOpacity>
+                            )}
+
                             {(
                                 selectedReactionMessage?.text ||
                                 selectedReactionMessage?.linkPreview?.url
@@ -892,6 +1101,35 @@ export default function ChatScreen() {
                                 <View />
                             )}
 
+                            {selectedReactionMessage?.sender === auth.user?._id &&
+                                selectedReactionMessage?.text?.trim() ? (
+                                <TouchableOpacity
+                                    onPress={handleEditSelected}
+                                    style={{
+                                        flexDirection: 'row',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        padding: 6,
+                                    }}
+                                >
+                                    <Ionicons
+                                        name="create-outline"
+                                        size={18}
+                                        color={Colors.onSurface}
+                                    />
+                                    <Text
+                                        style={{
+                                            color: Colors.onSurface,
+                                            fontWeight: '600',
+                                        }}
+                                    >
+                                        Edit
+                                    </Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <View />
+                            )}
+
                             <TouchableOpacity
                                 onPress={closeReactionPicker}
                                 style={{
@@ -917,6 +1155,139 @@ export default function ChatScreen() {
                         </View>
                     </View>
                 </View>
+            </Modal>
+
+            {/* Edit message dialog */}
+            <Modal
+                transparent
+                visible={!!editingMessageId}
+                animationType="fade"
+                onRequestClose={cancelEdit}
+            >
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    style={{
+                        flex: 1,
+                        justifyContent: 'center',
+                        paddingHorizontal: 20,
+                        backgroundColor: 'rgba(0,0,0,0.35)',
+                    }}
+                >
+                    <Pressable
+                        onPress={cancelEdit}
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                        }}
+                    />
+
+                    <View
+                        style={{
+                            backgroundColor: '#FFFFFF',
+                            borderRadius: 18,
+                            padding: 18,
+                            elevation: 8,
+                            shadowColor: '#000',
+                            shadowOpacity: 0.18,
+                            shadowRadius: 12,
+                            shadowOffset: {
+                                width: 0,
+                                height: 4,
+                            },
+                        }}
+                    >
+                        <Text
+                            style={{
+                                color: Colors.onSurface,
+                                fontSize: 17,
+                                fontWeight: '700',
+                                marginBottom: 12,
+                            }}
+                        >
+                            Edit message
+                        </Text>
+
+                        <TextInput
+                            value={editingText}
+                            onChangeText={setEditingText}
+                            placeholder="Edit your message..."
+                            placeholderTextColor={Colors.outlineVariant}
+                            multiline
+                            maxLength={2000}
+                            autoFocus
+                            textAlignVertical="top"
+                            editable={!savingEdit}
+                            style={{
+                                minHeight: 100,
+                                maxHeight: 180,
+                                borderWidth: 1,
+                                borderColor: Colors.outlineVariant,
+                                borderRadius: 10,
+                                padding: 12,
+                                color: Colors.onSurface,
+                                fontSize: 15,
+                            }}
+                        />
+
+                        <View
+                            style={{
+                                flexDirection: 'row',
+                                justifyContent: 'flex-end',
+                                alignItems: 'center',
+                                gap: 12,
+                                marginTop: 16,
+                            }}
+                        >
+                            <TouchableOpacity
+                                onPress={cancelEdit}
+                                disabled={savingEdit}
+                                style={{ paddingVertical: 10, paddingHorizontal: 12 }}
+                            >
+                                <Text
+                                    style={{
+                                        color: Colors.onSurfaceVariant,
+                                        fontWeight: '600',
+                                    }}
+                                >
+                                    Cancel
+                                </Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                onPress={saveEditedMessage}
+                                disabled={savingEdit || !editingText.trim()}
+                                activeOpacity={0.85}
+                                style={{
+                                    backgroundColor:
+                                        savingEdit || !editingText.trim()
+                                            ? Colors.outlineVariant
+                                            : Colors.primary,
+                                    borderRadius: 9,
+                                    paddingVertical: 10,
+                                    paddingHorizontal: 16,
+                                    minWidth: 76,
+                                    alignItems: 'center',
+                                }}
+                            >
+                                {savingEdit ? (
+                                    <ActivityIndicator color="#FFFFFF" size="small" />
+                                ) : (
+                                    <Text
+                                        style={{
+                                            color: '#FFFFFF',
+                                            fontWeight: '700',
+                                        }}
+                                    >
+                                        Save
+                                    </Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </KeyboardAvoidingView>
             </Modal>
         </SafeAreaView>
     );

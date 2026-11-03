@@ -10,6 +10,9 @@ export interface IMessage extends Document {
     read: boolean;
     linkPreview?: ILinkPreview;
     reactions: IMessageReaction[];
+    replyTo?: mongoose.Types.ObjectId | null;
+    isEdited: boolean;
+    editedAt?: Date | null;
     createdAt: Date;
 }
 export interface ILinkPreview {
@@ -34,6 +37,9 @@ const MessageSchema = new Schema<IMessage>({
     mediaType: { type: String, enum: ['image', 'video', 'audio'] },
     linkPreview: {url: String, title: { type: String, default: null }, description: { type: String, default: null }, image: { type: String, default: null }, siteName: { type: String, default: '' } },
     reactions: {type: [{userId: { type: String, required: true }, emoji: { type: String, required: true },}], default: [],},
+    replyTo: {type: Schema.Types.ObjectId,ref: 'Message',default: null},
+    isEdited: {type: Boolean,default: false},
+    editedAt: {type: Date,default: null},
     read: { type: Boolean, default: false },
 }, { timestamps: true }
 );
