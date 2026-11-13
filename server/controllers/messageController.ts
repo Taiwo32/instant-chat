@@ -34,7 +34,9 @@ export const getOrCreateConversation = async (req: AuthRequest, res: Response) =
         await conversation.populate('participants', 'name email handle avatar  lastSeen isOnline ');
     }
 
-    const other = (conversation.participants as any[]).find((p: any) => String(p._id !== userId));
+    const other = (conversation.participants as any[]).find(
+        (p: any) => String(p._id) !== userId
+    );
 
     res.status(200).json({
         success: true,
@@ -491,7 +493,7 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
         // delete all messages in the conversation
         await Message.deleteMany({ conversationId });
         // delete the conversation itself and all associated messages
-        await Conversation.findByIdAndDelete( conversationId );
+        await Conversation.findByIdAndDelete(conversationId);
 
         res.status(200).json({ success: true, message: 'Conversation deleted successfully' });
     } catch (error) {

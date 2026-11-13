@@ -1,18 +1,5 @@
 
-import {
-    View,
-    Text,
-    TouchableOpacity,
-    KeyboardAvoidingView,
-    Platform,
-    ActivityIndicator,
-    Image,
-    TextInput,
-    Alert,
-    Modal,
-    Pressable,
-} from 'react-native';
-
+import {View,Text,TouchableOpacity,KeyboardAvoidingView,Platform,ActivityIndicator,Image,TextInput,Alert,Modal,Pressable,} from 'react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -41,7 +28,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 
 export default function ChatScreen() {
-  
+
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
 
@@ -536,6 +523,29 @@ export default function ChatScreen() {
 
                 setMessages((prev) => [...prev, sentMessage]);
 
+
+                setConversations((prev) => {
+                    const updatedAt =
+                        sentMessage.createdAt || new Date().toISOString();
+
+                    const updated = prev.map((convo) =>
+                        convo._id === sentMessage.conversationId
+                            ? {
+                                ...convo,
+                                lastMessage: sentMessage,
+                                updatedAt,
+                            }
+                            : convo
+                    );
+
+                    return updated.sort(
+                        (a, b) =>
+                            new Date(b.updatedAt).getTime() -
+                            new Date(a.updatedAt).getTime()
+                    );
+                });
+
+
                 const target = {
                     receiverId: partner!._id,
                 };
@@ -597,7 +607,7 @@ export default function ChatScreen() {
         : partner?.lastSeen
             ? `Last seen ${formatTime(partner.lastSeen)}`
             : 'Offline';
-            
+
 
     return (
         <SafeAreaView
@@ -939,8 +949,8 @@ export default function ChatScreen() {
                                 style={[
                                     styles.sendBtn,
                                     !text.trim() &&
-                                        !mediaUri &&
-                                        styles.sendBtnDisabled,
+                                    !mediaUri &&
+                                    styles.sendBtnDisabled,
                                 ]}
                             >
                                 {sending ? (

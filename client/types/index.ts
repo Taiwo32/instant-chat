@@ -54,11 +54,17 @@ export interface Conversation {
     updatedAt: string;
 }
 
+
+export type StoryMediaType = "text" | "image" | "video";
+
 export interface Story {
     _id: string;
     user: User;
-    mediaUrl: string;
-    mediaType: "image" | "video";
+    mediaType: StoryMediaType;
+    content?: string;
+    caption?: string;
+    backgroundColor?: string;
+    mediaUrl?: string;
     createdAt: string;
 }
 
@@ -66,6 +72,7 @@ export interface UserStory {
     user: User;
     stories: Story[];
 }
+
 
 export interface AuthState {
     user: User | null;

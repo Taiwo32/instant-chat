@@ -17,7 +17,19 @@ export default function ConvoItem({convo, selected, onPress }: ConvoItemProps) {
     const avatar = convo.participant?.avatar;
     const online = convo.participant?.isOnline;
     const sub = `@${convo.participant?.handle}`;
-    const lastMsg = convo.lastMessage?.text || (convo.lastMessage?.mediaType === 'image' ? '📸 Photo' : convo.lastMessage?.mediaUrl ? '🎥 video' : 'Start a conversation'); 
+    
+const lastMsg =
+    convo.lastMessage?.text?.trim() ||
+    (
+        convo.lastMessage?.mediaType === 'image'
+            ? '📸 Photo'
+            : convo.lastMessage?.mediaType === 'video'
+                ? '🎥 Video'
+                : convo.lastMessage?.mediaType === 'audio'
+                    ? '🎙️ Voice message'
+                    : 'Start a conversation'
+    );
+
 
   return (
     <TouchableOpacity activeOpacity={0.7} onPress={onPress} style={[styles.row, selected && styles.rowSelected]}>
