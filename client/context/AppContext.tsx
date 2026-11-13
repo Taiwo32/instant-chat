@@ -115,14 +115,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // setUsers((prev)=> prev.map((u) => u._id === user._id ? user : u));
     }, []);
 
+
+
+
+
+
     const fetchStories = useCallback(async () => {
         try {
-            const { data } = await api.get('/api/stories');
-            if (data.success) setUserStories(data.stories)
-        } catch (error) {
-            setTimeout(() => fetchStories(), 1000)
+            const { data } = await api.get<{
+                success: boolean;
+                stories: UserStory[];
+            }>('/api/stories');
+
+
+            if (data.success) {
+                setUserStories(data.stories);
+            }
+
+        } catch (error: any) {
+            console.error('FETCH STORIES ERROR:', {
+                message: error.message,
+                status: error.response?.status,
+                response: error.response?.data,
+            });
         }
-    }, [])
+    }, []);
+
+
+
+
+
 
     const sendWsEvent = useCallback(async (data: object) => {
         if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -150,6 +172,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
                 ws.onmessage = (e) => {
                     const event: WsEvent = JSON.parse(e.data)
+
+                    // Real-time story updates
+                    if (event.type === 'stories_changed') {
+                        console.log('REAL-TIME STORY UPDATE:', event);
+
+                        void fetchStories();
+                    }
 
                     if (event.type === 'message') {
                         const incoming = event.payload as Message;
@@ -303,7 +332,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             isMounted = false;
             ws?.close()
         }
-    }, [isSignedIn, authLoaded, userLoaded])
+    }, [isSignedIn, authLoaded, userLoaded, fetchStories])
 
     return (
         <AppContext.Provider value={{

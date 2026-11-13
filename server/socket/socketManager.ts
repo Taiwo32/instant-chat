@@ -134,4 +134,26 @@ export function broadcastUserUpdate(user: any) {
     
 })}
 
+
+// Broadcast story changes to all connected users
+export function broadcastStoriesChanged(
+    action: "created" | "updated" | "deleted",
+    userId: string,
+    storyId: string
+) {
+    const payload = JSON.stringify({
+        type: "stories_changed",
+        action,
+        userId,
+        storyId,
+    });
+
+    onlineUsers.forEach((ws) => {
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(payload);
+        }
+    });
+}
+
+
 export {onlineUsers}

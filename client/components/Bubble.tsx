@@ -1,13 +1,5 @@
 
-import {
-    View,
-    Text,
-    TouchableOpacity,
-    Image,
-    Linking,
-    Pressable,
-} from 'react-native';
-
+import {View,Text,TouchableOpacity,Image,Linking,Pressable,} from 'react-native';
 import React, { useState } from 'react';
 import { Message } from '@/types';
 import { styles } from '@/assets/styles/Bubble.styles';
