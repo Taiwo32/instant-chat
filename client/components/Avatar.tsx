@@ -27,7 +27,7 @@ export default function Avatar({ name, size = 40, online, src }: AvatarProps) {
         <View style={[styles.root, { width: size, height: size }]}>
             <View style={[styles.circle, { width: size, height: size }]}>
                 {src ? (
-                    <Image source={{ uri: src }} style={{ width: size, height: size, borderRadius: size / 2 }} />
+                    <Image source={{ uri: src }} resizeMode='cover' style={{ width: size, height: size, borderRadius: size / 2 }} />
                 ) : (
                     <Text style={[styles.initials, { fontSize: size * 0.38 }]}>
                         {initials}

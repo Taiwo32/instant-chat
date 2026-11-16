@@ -175,8 +175,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
                     // Real-time story updates
                     if (event.type === 'stories_changed') {
-                        console.log('REAL-TIME STORY UPDATE:', event);
-
                         void fetchStories();
                     }
 

@@ -1,5 +1,5 @@
 
-import {View,Text,FlatList,TouchableOpacity,Alert,Modal,TextInput,Image, ActivityIndicator,KeyboardAvoidingView,Platform,} from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, Alert, Modal, TextInput, Image, ActivityIndicator, KeyboardAvoidingView, Platform, } from 'react-native';
 import React, { useEffect, useState } from 'react';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { styles } from '@/assets/styles/StoriesBar.styles';
@@ -39,6 +39,14 @@ export default function StoriesBar({ onViewStory }: StoriesBarProps) {
         useState<ImagePicker.ImagePickerAsset | null>(null);
 
     const { userStories, fetchStories, auth } = useApp();
+
+    const myStory = userStories.find(
+        (us) => String(us.user._id) === String(auth.user?._id)
+    );
+
+    const otherStories = userStories.filter(
+        (us) => String(us.user._id) !== String(auth.user?._id)
+    );
 
     useEffect(() => {
         fetchStories();
@@ -178,25 +186,50 @@ export default function StoriesBar({ onViewStory }: StoriesBarProps) {
 
     return (
         <>
+
             <FlatList
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.container}
-                data={[{ _addStory: true }, ...userStories] as any[]}
-                keyExtractor={(item, i) =>
-                    item._addStory
-                        ? 'add'
-                        : item.user._id || String(i)
-                }
-                renderItem={({ item }) => {
+                data={otherStories}
+                keyExtractor={(item) => String(item.user._id)}
+                extraData={auth.user?._id}
+                ListHeaderComponent={
+                    <View style={styles.storyItem}>
 
-                    if (item._addStory) {
-                        return (
-                            <TouchableOpacity
-                                style={styles.storyItem}
-                                onPress={openComposer}
-                                disabled={uploading}
-                            >
+                        <TouchableOpacity
+                            activeOpacity={0.7}
+                            onPress={() => {
+                                if (myStory) {
+                                    onViewStory(myStory);
+                                } else {
+                                    openComposer();
+                                }
+                            }}
+                        >
+                            {myStory ? (
+                                <View style={styles.myStoryAvatarWrapper}>
+                                    <View style={styles.storyRing}>
+                                        <Avatar
+                                            name={myStory?.user.name || auth.user?.name || 'You'}
+                                            src={myStory?.user.avatar || auth.user?.avatar}
+                                            size={68}
+                                        />
+                                    </View>
+
+                                    <TouchableOpacity
+                                        activeOpacity={0.8}
+                                        onPress={openComposer}
+                                        style={styles.addStoryBadge}
+                                    >
+                                        <Ionicons
+                                            name="add"
+                                            size={18}
+                                            color={Colors.surfaceLowest}
+                                        />
+                                    </TouchableOpacity>
+                                </View>
+                            ) : (
                                 <View style={styles.addCircle}>
                                     <Ionicons
                                         name="add"
@@ -204,38 +237,35 @@ export default function StoriesBar({ onViewStory }: StoriesBarProps) {
                                         color={Colors.onSurfaceVariant}
                                     />
                                 </View>
+                            )}
 
-                                <Text style={styles.label}>
-                                    Your Story
-                                </Text>
-                            </TouchableOpacity>
-                        );
-                    }
-
-                    const us = item as UserStory;
-
-                    return (
-                        <TouchableOpacity
-                            style={styles.storyItem}
-                            onPress={() => onViewStory(us)}
-                        >
-                            <View style={styles.storyRing}>
-                                <Avatar
-                                    name={us.user.name}
-                                    size={52}
-                                    src={us.user.avatar}
-                                />
-                            </View>
-
-                            <Text style={styles.label} numberOfLines={1}>
-                                {auth.user?._id === us.user._id
-                                    ? 'My Status'
-                                    : us.user.name.split(' ')[0]}
+                            <Text style={styles.label}>
+                                Your Story
                             </Text>
                         </TouchableOpacity>
-                    );
-                }}
+
+                    </View>
+                }
+                renderItem={({ item: us }) => (
+                    <TouchableOpacity
+                        style={styles.storyItem}
+                        onPress={() => onViewStory(us)}
+                    >
+                        <View style={styles.storyRing}>
+                            <Avatar
+                                name={us.user.name}
+                                size={68}
+                                src={us.user.avatar}
+                            />
+                        </View>
+
+                        <Text style={styles.label} numberOfLines={1}>
+                            {us.user.name.split(' ')[0]}
+                        </Text>
+                    </TouchableOpacity>
+                )}
             />
+
 
             <Modal
                 visible={composerVisible}
