@@ -52,6 +52,8 @@ export interface Conversation {
     participant?: User; // For 1-on-1 chats
     lastMessage?: Message;
     updatedAt: string;
+    // Number of messages the current user has not read.
+    unreadCount?: number;
 }
 
 

@@ -3,6 +3,7 @@ import { IncomingMessage } from "http";
 import { WebSocket, WebSocketServer } from "ws";
 import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
+import Message from "../models/Message.js";
 
 
 // map userId to websocket
@@ -11,9 +12,9 @@ const onlineUsers = new Map<string, WebSocket>();
 
 // initialize socket serve
 export function initSocketServer(server: any) {
-    const wss = new WebSocketServer({server, path: "/ws"});
+    const wss = new WebSocketServer({ server, path: "/ws" });
 
-    wss.on("connection", async(ws: WebSocket, req: IncomingMessage) => {
+    wss.on("connection", async (ws: WebSocket, req: IncomingMessage) => {
         console.log('Client connected');
 
         //extract token from query strings: ws?token
@@ -44,16 +45,16 @@ export function initSocketServer(server: any) {
         // broadcast user is online
         broadcastOnlineStatus(userId, true);
 
-        ws.on('message', (data: Buffer) => {
+        ws.on('message', async (data: Buffer) => {
             try {
                 const msg = JSON.parse(data.toString());
                 // forward message to receiver
                 if (msg.type === 'message') {
-                    const {receiverId, conversationId, payload} = msg;
+                    const { receiverId, conversationId, payload } = msg;
                     if (conversationId) {
                         // direct message with conversationId
                         handleConversationEvent(userId, conversationId, { type: 'message', payload });
-                    }else if (receiverId) {
+                    } else if (receiverId) {
                         // Legacy direct message
                         const receiverWs = onlineUsers.get(receiverId);
                         if (receiverWs?.readyState === WebSocket.OPEN) {
@@ -62,15 +63,16 @@ export function initSocketServer(server: any) {
                     }
                 }
 
+
                 //forward typing indicator to receiver
 
                 if (msg.type === 'typing') {
-                    const {receiverId, conversationId, isTyping} = msg;
+                    const { receiverId, conversationId, isTyping } = msg;
                     if (conversationId) {
                         // updated typing status in conversation
 
                         handleConversationEvent(userId, conversationId, { type: 'typing', senderId: userId, isTyping });
-                    }else if (receiverId) {
+                    } else if (receiverId) {
                         // Legacy direct message
                         const receiverWs = onlineUsers.get(receiverId);
                         if (receiverWs?.readyState === WebSocket.OPEN) {
@@ -78,11 +80,52 @@ export function initSocketServer(server: any) {
                         }
                     }
                 }
+
+
+                // Handle read receipts when a user is viewing a conversation
+                if (msg.type === 'message_read') {
+                    const { conversationId } = msg;
+
+                    if (conversationId) {
+                        // Confirm that the connected user belongs to this conversation
+                        const conversation = await Conversation.findOne({
+                            _id: conversationId,
+                            participants: { $in: [userId] },
+                        });
+
+                        if (conversation) {
+                            // Mark all unread messages received by this user as read
+                            await Message.updateMany(
+                                {
+                                    conversationId,
+                                    receiver: userId,
+                                    read: false,
+                                },
+                                {
+                                    $set: { read: true },
+                                }
+                            );
+
+                            // Notify the other participant that their messages have been read
+                            await handleConversationEvent(
+                                userId,
+                                conversationId,
+                                {
+                                    type: 'message_read',
+                                    conversationId,
+                                    readerId: userId,
+                                }
+                            );
+                        }
+                    }
+                }
+
             } catch (error: any) {
                 console.error('Error parsing message:', error);
             }
         })
-        ws.on('close', async() => {
+
+        ws.on('close', async () => {
             onlineUsers.delete(userId);
             await User.findByIdAndUpdate(userId, { isOnline: false, lastSeen: new Date() });
             // broadcast user is offline
@@ -99,10 +142,11 @@ function broadcastOnlineStatus(userId: string, isOnline: boolean) {
         if (ws.readyState === WebSocket.OPEN) {
             ws.send(payload);
         }
-    
-})}
 
-export async  function handleConversationEvent(senderId: string, conversationId: string, event: any) {
+    })
+}
+
+export async function handleConversationEvent(senderId: string, conversationId: string, event: any) {
     try {
         const conversation = await Conversation.findById(conversationId);
         if (!conversation) return;
@@ -112,7 +156,7 @@ export async  function handleConversationEvent(senderId: string, conversationId:
         conversation.participants.forEach((pId) => {
             const participantId = String(pId);
             if (participantId === senderId) return; // don't send back to sender;
-               
+
             const ws = onlineUsers.get(participantId);
             if (ws?.readyState === WebSocket.OPEN) {
                 ws.send(payload);
@@ -120,9 +164,9 @@ export async  function handleConversationEvent(senderId: string, conversationId:
         });
     } catch (error) {
         console.log('conversation event error');
-        
+
     }
-    
+
 }
 
 export function broadcastUserUpdate(user: any) {
@@ -131,8 +175,9 @@ export function broadcastUserUpdate(user: any) {
         if (ws.readyState === WebSocket.OPEN) {
             ws.send(payload);
         }
-    
-})}
+
+    })
+}
 
 
 // Broadcast story changes to all connected users
@@ -156,4 +201,4 @@ export function broadcastStoriesChanged(
 }
 
 
-export {onlineUsers}
+export { onlineUsers }

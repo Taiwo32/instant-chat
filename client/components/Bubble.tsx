@@ -1,6 +1,6 @@
 
 import {View,Text,TouchableOpacity,Image,Linking,Pressable,} from 'react-native';
-import React, { useState } from 'react';
+import React, { useState, memo } from 'react';
 import { Message } from '@/types';
 import { styles } from '@/assets/styles/Bubble.styles';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,7 +17,7 @@ interface BubbleProps {
     onReactionPress: (messageId: string, emoji: string) => void;
 }
 
-export default function Bubble({
+function Bubble({
     msg,
     isMine,
     onLongPress,
@@ -526,3 +526,6 @@ function VideoPlayer({
 
     return <VideoView player={player} style={style} />;
 }
+
+// Prevent unnecessary re-renders of unchanged chat messages.
+export default memo(Bubble);
