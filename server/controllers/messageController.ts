@@ -47,17 +47,42 @@ export const getOrCreateConversation = async (req: AuthRequest, res: Response) =
 //get all conversation for the current user 
 export const getConversations = async (req: AuthRequest, res: Response) => {
     const userId = req.user!.id;
-    const conversations = await Conversation.find({ participants: { $in: [userId] } })
-        .populate('participants', 'name email handle avatar  lastSeen isOnline ')
-        .populate('lastMessage')
-        .sort({ updatedAt: -1 })
 
-    const shaped = conversations.map((c) => {
-        const other = (c.participants as any[]).find((p: any) => String(p._id) !== userId);
-        return { _id: c._id, isGroup: false, participant: other, lastMessage: c.lastMessage, updatedAt: c.updatedAt };
+    const conversations = await Conversation.find({ participants: { $in: [userId] } })
+        .populate('participants', 'name email handle avatar lastSeen isOnline')
+        .populate('lastMessage')
+        .sort({ updatedAt: -1 });
+
+    // Add unread message counts for each conversation.
+    const shaped = await Promise.all(
+        conversations.map(async (c) => {
+            const other = (c.participants as any[]).find(
+                (p: any) => String(p._id) !== userId
+            );
+
+            // Count messages sent to the current user that haven't been read.
+            const unreadCount = await Message.countDocuments({
+                conversationId: c._id,
+                receiver: userId,
+                read: false,
+            });
+
+            return {
+                _id: c._id,
+                isGroup: false,
+                participant: other,
+                lastMessage: c.lastMessage,
+                updatedAt: c.updatedAt,
+                unreadCount,
+            };
+        })
+    );
+
+    res.status(200).json({
+        success: true,
+        conversations: shaped,
     });
-    res.status(200).json({ success: true, conversations: shaped });
-}
+};
 
 // url extraction helper function
 function extractFirstUrl(text?: string): string | null {
@@ -243,20 +268,37 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 };
 
 // get all message in  conversation
+
 export const getMessage = async (req: AuthRequest, res: Response) => {
     const userId = req.user!.id;
     const { conversationId } = req.params;
 
-    const conversation = await Conversation.findOne({ _id: conversationId, participants: { $in: [userId] } });
+    const conversation = await Conversation.findOne({
+        _id: conversationId,
+        participants: { $in: [userId] }
+    });
+
     if (!conversation) {
-        return res.status(404).json({ success: false, message: 'Conversation not found' });
+        return res.status(404).json({
+            success: false,
+            message: 'Conversation not found'
+        });
     }
 
-    const messages = await Message.find({ conversationId: conversation._id }).populate('replyTo', 'sender text mediaUrl mediaType createdAt').sort({ createdAt: 1 });
-    await Message.updateMany({ conversationId, receiver: userId, read: false }, { read: true });
+    // Fetch messages without automatically marking them as read.
+    // Read receipts are handled by the message_read WebSocket event.
+    const messages = await Message.find({
+        conversationId: conversation._id
+    })
+        .populate('replyTo', 'sender text mediaUrl mediaType createdAt')
+        .sort({ createdAt: 1 });
 
-    res.status(200).json({ success: true, messages });
-}
+    res.status(200).json({
+        success: true,
+        messages
+    });
+};
+
 
 // add a reaction to a message
 export const addReaction = async (req: AuthRequest, res: Response) => {

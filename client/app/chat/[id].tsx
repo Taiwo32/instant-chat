@@ -1,7 +1,7 @@
 
-import {View,Text,TouchableOpacity,KeyboardAvoidingView,Platform,ActivityIndicator,Image,TextInput,Alert,Modal,Pressable,} from 'react-native';
-import React, { useEffect, useRef, useState } from 'react';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { View, Text, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator, Image, TextInput, Alert, Modal, Pressable, } from 'react-native';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { styles } from '@/assets/styles/ChatScreen.styles';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,15 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { api, useApp } from '@/context/AppContext';
 import { Message } from '@/types';
 
-import {
-    AudioModule,
-    RecordingPresets,
-    setAudioModeAsync,
-    useAudioRecorder,
-    useAudioRecorderState,
-    useAudioPlayer,
-    useAudioPlayerStatus,
-} from 'expo-audio';
+import {AudioModule,RecordingPresets,setAudioModeAsync,useAudioRecorder,useAudioRecorderState,useAudioPlayer,useAudioPlayerStatus,} from 'expo-audio';
 
 import * as Clipboard from 'expo-clipboard';
 
@@ -42,6 +34,7 @@ export default function ChatScreen() {
         setConversations,
         setMessages,
         sendWsEvent,
+        setActiveConversation,
     } = useApp();
 
     const [text, setText] = useState('');
@@ -151,29 +144,60 @@ export default function ChatScreen() {
     };
 
     // Load messages for this conversation
-    useEffect(() => {
-        if (!id) return;
 
-        // A reply selection belongs to one conversation only.
-        setReplyingTo(null);
-        setReactionMessageId(null);
-        setLoading(true);
+    // Load messages and mark them as read only while this chat is open.
 
-        const fetchMessages = () => {
-            api.get(`/api/messages/conversations/${id}/messages`)
-                .then(({ data }) => {
+    useFocusEffect(
+        useCallback(() => {
+            if (!id) return;
+
+            // Tell AppContext which conversation is currently open.
+            setActiveConversation(id);
+
+            // A reply selection belongs to one conversation only.
+            setReplyingTo(null);
+            setReactionMessageId(null);
+            setLoading(true);
+
+            let isActive = true;
+
+            const fetchMessages = async () => {
+                try {
+                    const { data } = await api.get(
+                        `/api/messages/conversations/${id}/messages`
+                    );
+
+                    if (!isActive) return;
+
                     if (data.success) {
                         setMessages(data.messages);
                         setLoading(false);
-                    }
-                })
-                .catch(() => {
-                    setTimeout(fetchMessages, 1000);
-                });
-        };
 
-        fetchMessages();
-    }, [id]);
+                        // Notify the sender that messages have been read.
+                        sendWsEvent({
+                            type: 'message_read',
+                            conversationId: id,
+                        });
+                    }
+                } catch (error) {
+                    if (isActive) {
+                        setLoading(false);
+                        console.error('Fetch messages error:', error);
+                    }
+                }
+            };
+
+            fetchMessages();
+
+            // Clear the active conversation when leaving this screen.
+            return () => {
+                isActive = false;
+                setActiveConversation(null);
+            };
+        }, [id, setActiveConversation])
+    );
+
+
 
     // Scroll to bottom when new messages arrive
     useEffect(() => {
@@ -706,6 +730,7 @@ export default function ChatScreen() {
                 ) : (
                     <FlatList
                         data={messages}
+                        extraData={messages}
                         ref={flatListRef}
                         keyExtractor={(m) => m._id}
                         contentContainerStyle={styles.messageList}

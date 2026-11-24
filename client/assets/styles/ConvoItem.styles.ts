@@ -31,4 +31,27 @@ export const styles = StyleSheet.create({
         color: Colors.onSurfaceVariant,
         marginTop: 2,
     },
+
+    // Groups the timestamp and unread badge vertically.
+timeContainer: {
+    alignItems: 'flex-end',
+    gap: 6,
+},
+
+// Circular badge displaying unread message count.
+unreadBadge: {
+    minWidth: 21,
+    height: 21,
+    borderRadius: 11,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+},
+
+unreadBadgeText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+},
 });

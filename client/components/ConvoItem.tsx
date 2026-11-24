@@ -5,47 +5,62 @@ import { styles } from '@/assets/styles/ConvoItem.styles';
 import Avatar from './Avatar';
 import { formatTime } from '@/utils/formatTime';
 
-interface ConvoItemProps{
+interface ConvoItemProps {
     convo: Conversation,
     selected: boolean;
     onPress: () => void;
 }
 
-export default function ConvoItem({convo, selected, onPress }: ConvoItemProps) {
+export default function ConvoItem({ convo, selected, onPress }: ConvoItemProps) {
 
     const name = convo.participant?.name || 'User';
     const avatar = convo.participant?.avatar;
     const online = convo.participant?.isOnline;
     const sub = `@${convo.participant?.handle}`;
-    
-const lastMsg =
-    convo.lastMessage?.text?.trim() ||
-    (
-        convo.lastMessage?.mediaType === 'image'
-            ? '📸 Photo'
-            : convo.lastMessage?.mediaType === 'video'
-                ? '🎥 Video'
-                : convo.lastMessage?.mediaType === 'audio'
-                    ? '🎙️ Voice message'
-                    : 'Start a conversation'
-    );
+
+    const lastMsg =
+        convo.lastMessage?.text?.trim() ||
+        (
+            convo.lastMessage?.mediaType === 'image'
+                ? '📸 Photo'
+                : convo.lastMessage?.mediaType === 'video'
+                    ? '🎥 Video'
+                    : convo.lastMessage?.mediaType === 'audio'
+                        ? '🎙️ Voice message'
+                        : 'Start a conversation'
+        );
 
 
-  return (
-    <TouchableOpacity activeOpacity={0.7} onPress={onPress} style={[styles.row, selected && styles.rowSelected]}>
-        <Avatar name={name} src={avatar} size={48} online={online}/>
-        <View style={styles.info}>
-            <View style={styles.topRow}>
-                <View style={styles.nameCol}>
-                    <Text style={styles.name}> {name}</Text>
-                    <Text style={styles.handle}> {sub}</Text>
+    return (
+        <TouchableOpacity activeOpacity={0.7} onPress={onPress} style={[styles.row, selected && styles.rowSelected]}>
+            <Avatar name={name} src={avatar} size={48} online={online} />
+            <View style={styles.info}>
+                <View style={styles.topRow}>
+                    <View style={styles.nameCol}>
+                        <Text style={styles.name}> {name}</Text>
+                        <Text style={styles.handle}> {sub}</Text>
+                    </View>
+
+                    <View style={styles.timeContainer}>
+                        {convo.updatedAt && (
+                            <Text style={styles.time}>
+                                {formatTime(convo.updatedAt)}
+                            </Text>
+                        )}
+
+                        {/* Show the unread message count when messages are unread. */}
+                        {!!convo.unreadCount && convo.unreadCount > 0 && (
+                            <View style={styles.unreadBadge}>
+                                <Text style={styles.unreadBadgeText}>
+                                    {convo.unreadCount > 99 ? '99+' : convo.unreadCount}
+                                </Text>
+                            </View>
+                        )}
+                    </View>
+
                 </View>
-                {convo.updatedAt && <Text style={styles.time}>
-                    {formatTime(convo.updatedAt)}
-                    </Text>}
+                <Text style={styles.lastMsg}>{lastMsg}</Text>
             </View>
-            <Text style={styles.lastMsg}>{lastMsg}</Text>
-        </View>
-    </TouchableOpacity>
-  )
+        </TouchableOpacity>
+    )
 }
