@@ -690,11 +690,12 @@ export default function StoryViewer({ userStory, onClose }: Props) {
                     <View
                         style={{
                             position: 'absolute',
-                            bottom: 75,
+                            bottom: Math.max(insets.bottom, 12) + 110,
                             left: 20,
                             right: 20,
-                            backgroundColor: 'rgba(0,0,0,0.55)',
-                            padding: 12,
+                            backgroundColor: 'rgba(0,0,0,0.65)',
+                            paddingHorizontal: 14,
+                            paddingVertical: 12,
                             borderRadius: 12,
                             zIndex: 5,
                         }}
