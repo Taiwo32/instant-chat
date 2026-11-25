@@ -15,7 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { api, useApp } from '@/context/AppContext';
 import { Message } from '@/types';
 
-import {AudioModule,RecordingPresets,setAudioModeAsync,useAudioRecorder,useAudioRecorderState,useAudioPlayer,useAudioPlayerStatus,} from 'expo-audio';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState, useAudioPlayer, useAudioPlayerStatus, } from 'expo-audio';
 
 import * as Clipboard from 'expo-clipboard';
 
@@ -319,10 +319,10 @@ export default function ChatScreen() {
         }
     );
 
-    // Open reaction picker
-    const handleMessageLongPress = (message: Message) => {
+    // Open the reaction picker for the selected message.
+    const handleMessageLongPress = useCallback((message: Message) => {
         setReactionMessageId(message._id);
-    };
+    }, []);
 
     // Close reaction picker
     const closeReactionPicker = () => {
@@ -460,7 +460,7 @@ export default function ChatScreen() {
     };
 
     // Add or remove a reaction
-    const handleReactionPress = async (
+    const handleReactionPress = useCallback(async (
         messageId: string,
         emoji: string
     ) => {
@@ -477,7 +477,8 @@ export default function ChatScreen() {
                     )
                 );
 
-                closeReactionPicker();
+                setReactionMessageId(null);
+
             }
         } catch (error: any) {
             console.error('Reaction error:', error);
@@ -488,7 +489,44 @@ export default function ChatScreen() {
                 'Could not update reaction.'
             );
         }
-    };
+    }, []);
+
+
+    // Render each message using a stable callback.
+    // This helps memoized Bubble components avoid unnecessary renders.
+    const renderMessage = useCallback(
+        ({ item: msg, index }: { item: Message; index: number }) => {
+            const isMine = msg.sender === auth.user?._id;
+
+            const prev = messages[index - 1];
+
+            const showGap = !prev || prev.sender !== msg.sender;
+
+            return (
+                <View
+                    style={
+                        showGap && index > 0
+                            ? { marginTop: 10 }
+                            : {}
+                    }
+                >
+                    <Bubble
+                        msg={msg}
+                        isMine={isMine}
+                        onLongPress={handleMessageLongPress}
+                        onReactionPress={handleReactionPress}
+                    />
+                </View>
+            );
+        },
+        [
+            messages,
+            auth.user?._id,
+            handleMessageLongPress,
+            handleReactionPress,
+        ]
+    );
+
 
     // Send message
     const send = async () => {
@@ -730,36 +768,10 @@ export default function ChatScreen() {
                 ) : (
                     <FlatList
                         data={messages}
-                        extraData={messages}
                         ref={flatListRef}
                         keyExtractor={(m) => m._id}
                         contentContainerStyle={styles.messageList}
-                        renderItem={({ item: msg, index }) => {
-                            const isMine =
-                                msg.sender === auth.user?._id;
-
-                            const prev = messages[index - 1];
-
-                            const showGap =
-                                !prev || prev.sender !== msg.sender;
-
-                            return (
-                                <View
-                                    style={
-                                        showGap && index > 0
-                                            ? { marginTop: 10 }
-                                            : {}
-                                    }
-                                >
-                                    <Bubble
-                                        msg={msg}
-                                        isMine={isMine}
-                                        onLongPress={handleMessageLongPress}
-                                        onReactionPress={handleReactionPress}
-                                    />
-                                </View>
-                            );
-                        }}
+                        renderItem={renderMessage}
                         onContentSizeChange={() => {
                             flatListRef.current?.scrollToEnd({
                                 animated: false,
@@ -1056,6 +1068,7 @@ export default function ChatScreen() {
                                                 emoji
                                             );
                                         }
+
                                     }}
                                     style={{
                                         padding: 6,
