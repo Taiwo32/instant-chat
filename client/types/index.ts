@@ -21,6 +21,18 @@ export interface MessageReaction {
     userId: string;
     emoji: string;
 }
+// Snapshot of the status being replied to.
+// Keeping this separate from replyTo prevents conflicts
+// with normal message replies.
+export interface StatusReplyPreview {
+    statusId: string;
+    ownerId: string;
+    mediaType: StoryMediaType;
+    mediaUrl?: string;
+    content?: string;
+    caption?: string;
+    createdAt: string;
+}
 
 export interface Message {
     _id: string;
@@ -42,9 +54,11 @@ export interface Message {
         mediaUrl?: string;
         mediaType?: "image" | "video" | "audio";
     } | null;
-    
+
     isEdited?: boolean;
     editedAt?: string | null;
+    // Status being replied to, if this message is a status reply.
+    statusReply?: StatusReplyPreview | null;
 }
 
 export interface Conversation {

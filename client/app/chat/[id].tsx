@@ -55,6 +55,10 @@ export default function ChatScreen() {
     const [mediaName, setMediaName] = useState<string>('media.jpg');
 
     const flatListRef = useRef<FlatList>(null);
+    // Tracks whether the user is currently near the bottom of the chat.
+    const isNearBottomRef = useRef(true);
+    // Records the number of messages before the latest update.
+    const previousMessageCountRef = useRef(0);
     const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const partner = selectedConversation?.participant;
@@ -766,18 +770,46 @@ export default function ChatScreen() {
                         color={Colors.primary}
                     />
                 ) : (
+
                     <FlatList
                         data={messages}
                         ref={flatListRef}
                         keyExtractor={(m) => m._id}
                         contentContainerStyle={styles.messageList}
                         renderItem={renderMessage}
+
+                        // Track whether the user is close to the latest message.
+                        // Track whether the user is actually near the latest message.
+                        onScroll={(event) => {
+                            const { contentOffset, contentSize, layoutMeasurement } =
+                                event.nativeEvent;
+
+                            const distanceFromBottom =
+                                contentSize.height -
+                                layoutMeasurement.height -
+                                contentOffset.y;
+
+                            isNearBottomRef.current = distanceFromBottom <= 60;
+                        }}
+                        scrollEventThrottle={16}
+
+                        /// Scroll only when new messages are added and the user
+                        // was already near the bottom before the update.
                         onContentSizeChange={() => {
-                            flatListRef.current?.scrollToEnd({
-                                animated: false,
-                            });
+                            const hasNewMessages =
+                                messages.length > previousMessageCountRef.current;
+
+                            if (hasNewMessages && isNearBottomRef.current) {
+                                flatListRef.current?.scrollToEnd({
+                                    animated: false,
+                                });
+                            }
+
+                            // Keep track of the latest message count.
+                            previousMessageCountRef.current = messages.length;
                         }}
                     />
+
                 )}
 
                 {/* Typing indicator */}

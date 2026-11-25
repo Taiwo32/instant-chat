@@ -1,12 +1,14 @@
 
-import {View,Text,Animated,Modal,TouchableOpacity,Image,TextInput,Alert,ActivityIndicator,KeyboardAvoidingView,Platform,} from 'react-native';
+import { View, Text, Animated, Modal, TouchableOpacity, Image, TextInput, Alert, ActivityIndicator, KeyboardAvoidingView, Keyboard, Platform, } from 'react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { UserStory, Story } from '@/types';
+import { useRouter } from 'expo-router';
+import { UserStory, Story, Conversation, Message } from '@/types';
 import { styles } from '@/assets/styles/StoryViewer.styles';
 import Avatar from './Avatar';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { api, useApp } from '@/context/AppContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const STORY_DURATION = 5000;
 
@@ -26,7 +28,18 @@ interface Props {
 
 export default function StoryViewer({ userStory, onClose }: Props) {
 
-    const { auth, fetchStories } = useApp();
+    const { auth, fetchStories, conversations, setConversations, setSelectedConversation, sendWsEvent, } = useApp();
+
+    const insets = useSafeAreaInsets();
+
+    // Navigation for opening the status owner's conversation.
+    const router = useRouter();
+
+    // Text entered when replying to another user's status.
+    const [replyText, setReplyText] = useState('');
+
+    // Prevent multiple submissions while sending a status reply.
+    const [sendingReply, setSendingReply] = useState(false);
 
     const [stories, setStories] = useState<Story[]>(userStory.stories);
     const [currentIndex, setCurrentIndex] = useState(0);
@@ -39,6 +52,10 @@ export default function StoryViewer({ userStory, onClose }: Props) {
 
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState(false);
+
+    // Pause the current status while the user is replying.
+    const [replyPaused, setReplyPaused] = useState(false);
+
 
 
     const progressAnim = useRef(new Animated.Value(0)).current;
@@ -60,6 +77,140 @@ export default function StoryViewer({ userStory, onClose }: Props) {
     const story = stories[currentIndex];
 
     const isOwner = auth.user?._id === userStory.user._id;
+
+
+
+    // Send a reply to the currently viewed status.
+    const sendStatusReply = async () => {
+        const messageText = replyText.trim();
+
+        // Only another user's status can receive a reply.
+        if (!story || isOwner || !messageText || sendingReply) {
+            return;
+        }
+
+        try {
+            setSendingReply(true);
+
+            // Save the status reply through the existing message endpoint.
+            const { data } = await api.post<{
+                success: boolean;
+                message: Message;
+            }>('/api/messages/send', {
+                receiverId: userStory.user._id,
+                text: messageText,
+                statusReply: {
+                    statusId: story._id,
+                },
+            });
+
+            if (!data.success || !data.message) {
+                throw new Error('Failed to send status reply');
+            }
+
+            const sentMessage = data.message;
+            const conversationId = String(sentMessage.conversationId);
+
+            // First check whether this conversation already exists locally.
+            let conversation =
+                conversations.find((c) => c._id === conversationId) || null;
+
+            // If it does not exist, fetch the latest conversation list.
+            if (!conversation) {
+                try {
+                    const { data: conversationData } = await api.get<{
+                        success: boolean;
+                        conversations: Conversation[];
+                    }>('/api/messages/conversations');
+
+                    if (conversationData.success) {
+                        setConversations(conversationData.conversations);
+
+                        conversation =
+                            conversationData.conversations.find(
+                                (c) => c._id === conversationId
+                            ) || null;
+                    }
+                } catch (error) {
+                    console.error('Fetch status conversation error:', error);
+                }
+            }
+
+            // Fallback for a newly created conversation.
+            // This ensures the chat screen has a participant to display.
+            const conversationToOpen: Conversation = conversation
+                ? {
+                    ...conversation,
+                    lastMessage: sentMessage,
+                    updatedAt: sentMessage.createdAt,
+                }
+                : {
+                    _id: conversationId,
+                    participant: userStory.user,
+                    lastMessage: sentMessage,
+                    updatedAt: sentMessage.createdAt,
+                };
+
+            // Update the local conversation list.
+            setConversations((prev) => {
+                const exists = prev.some(
+                    (c) => c._id === conversationId
+                );
+
+                if (exists) {
+                    return prev
+                        .map((c) =>
+                            c._id === conversationId
+                                ? conversationToOpen
+                                : c
+                        )
+                        .sort(
+                            (a, b) =>
+                                new Date(b.updatedAt).getTime() -
+                                new Date(a.updatedAt).getTime()
+                        );
+                }
+
+                return [conversationToOpen, ...prev];
+            });
+
+            // Make the conversation available before navigation.
+            setSelectedConversation(conversationToOpen);
+
+            // Notify the recipient through the existing WebSocket flow.
+            sendWsEvent({
+                type: 'message',
+                receiverId: userStory.user._id,
+                payload: sentMessage,
+            });
+
+            setReplyText('');
+
+            // Close the status viewer before opening the conversation.
+            onCloseRef.current();
+
+            router.push(`/chat/${conversationId}` as any);
+
+        } catch (error: any) {
+            console.error('STATUS REPLY ERROR:', {
+                message: error.message,
+                status: error.response?.status,
+                response: error.response?.data,
+            });
+
+            Alert.alert(
+                'Reply failed',
+                error.response?.data?.message ||
+                error.message ||
+                'Could not send your status reply.'
+            );
+
+        } finally {
+            setSendingReply(false);
+        }
+    };
+
+
 
     // Move to the next story
     const goNext = () => {
@@ -99,8 +250,26 @@ export default function StoryViewer({ userStory, onClose }: Props) {
         goNext();
     };
 
+    // Pause the current story and preserve its exact progress.
+    const pauseStory = () => {
+        progressAnim.stopAnimation((value) => {
+            progressValueRef.current = Math.max(
+                0,
+                Math.min(1, value)
+            );
 
-    // Story progress animation
+            animRef.current = null;
+
+            setReplyPaused(true);
+        });
+    };
+
+    // Resume the story from where it was paused.
+    const resumeStory = () => {
+        setReplyPaused(false);
+    };
+
+
 
     // Story progress animation with pause/resume support
 
@@ -124,9 +293,8 @@ export default function StoryViewer({ userStory, onClose }: Props) {
         if (story.mediaType === 'video') {
             return;
         }
-
-        // Pause text/image progress while editing
-        if (editVisible) {
+        // Pause text/image progress while editing or replying.
+        if (editVisible || replyPaused) {
             return;
         }
 
@@ -154,9 +322,30 @@ export default function StoryViewer({ userStory, onClose }: Props) {
             animation.stop();
         };
 
-    }, [currentIndex, stories.length, editVisible, story?._id]);
+    }, [currentIndex, stories.length, editVisible, replyPaused, story?._id]);
 
+    // Pause the story when the keyboard opens.
+    // Resume it when the keyboard closes, unless a reply is being sent.
+    useEffect(() => {
+        const keyboardShowListener = Keyboard.addListener(
+            'keyboardDidShow',
+            pauseStory
+        );
 
+        const keyboardHideListener = Keyboard.addListener(
+            'keyboardDidHide',
+            () => {
+                if (!sendingReply) {
+                    resumeStory();
+                }
+            }
+        );
+
+        return () => {
+            keyboardShowListener.remove();
+            keyboardHideListener.remove();
+        };
+    }, [sendingReply]);
 
     // Open edit modal
 
@@ -464,7 +653,7 @@ export default function StoryViewer({ userStory, onClose }: Props) {
                             key={story._id}
                             uri={story.mediaUrl}
                             style={styles.media}
-                            paused={editVisible}
+                            paused={editVisible || replyPaused}
                             onProgress={handleVideoProgress}
                             onEnded={handleVideoEnded}
                         />
@@ -520,6 +709,81 @@ export default function StoryViewer({ userStory, onClose }: Props) {
                         </Text>
                     </View>
                 )}
+
+
+                {/* Status reply input - visible only when viewing another user's status. */}
+                {!isOwner && (
+                    <KeyboardAvoidingView
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                        style={{
+                            position: 'absolute',
+                            bottom: Math.max(insets.bottom, 12) + 16,
+                            left: 15,
+                            right: 15,
+                            zIndex: 20,
+                            elevation: 20,
+                        }}
+                    >
+                        <View
+                            style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                backgroundColor: 'rgba(35,35,35,0.95)',
+                                borderRadius: 28,
+                                paddingHorizontal: 15,
+                                paddingVertical: 5,
+                                borderWidth: 1,
+                                borderColor: 'rgba(255,255,255,0.25)',
+                            }}
+                        >
+                            <TextInput
+                                value={replyText}
+                                onChangeText={setReplyText}
+                                onFocus={pauseStory}
+                                placeholder="Reply to status..."
+                                placeholderTextColor="#CCCCCC"
+                                style={{
+                                    flex: 1,
+                                    color: '#FFFFFF',
+                                    fontSize: 15,
+                                    maxHeight: 90,
+                                    paddingVertical: 10,
+                                }}
+                                multiline
+                                maxLength={1000}
+                                editable={!sendingReply}
+                                returnKeyType="default"
+                            />
+
+                            <TouchableOpacity
+                                onPress={sendStatusReply}
+                                disabled={!replyText.trim() || sendingReply}
+                                style={{
+                                    width: 40,
+                                    height: 40,
+                                    borderRadius: 20,
+                                    backgroundColor: replyText.trim()
+                                        ? '#286B52'
+                                        : '#555555',
+                                    justifyContent: 'center',
+                                    alignItems: 'center',
+                                    marginLeft: 8,
+                                }}
+                            >
+                                {sendingReply ? (
+                                    <ActivityIndicator color="#FFFFFF" size="small" />
+                                ) : (
+                                    <Ionicons
+                                        name="send"
+                                        size={19}
+                                        color="#FFFFFF"
+                                    />
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </KeyboardAvoidingView>
+                )}
+
 
                 {/* Tap zones */}
 

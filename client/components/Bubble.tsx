@@ -1,5 +1,5 @@
 
-import {View,Text,TouchableOpacity,Image,Linking,Pressable,} from 'react-native';
+import { View, Text, TouchableOpacity, Image, Linking, Pressable, } from 'react-native';
 import React, { useState, memo } from 'react';
 import { Message } from '@/types';
 import { styles } from '@/assets/styles/Bubble.styles';
@@ -71,13 +71,13 @@ function BubbleContent({
 
     const replyPreviewText = msg.replyTo
         ? msg.replyTo.text?.trim() ||
-          (msg.replyTo.mediaType === 'image'
-              ? '📷 Photo'
-              : msg.replyTo.mediaType === 'video'
-                  ? '🎥 Video'
-                  : msg.replyTo.mediaType === 'audio'
-                      ? '🎤 Voice message'
-                      : 'Message')
+        (msg.replyTo.mediaType === 'image'
+            ? '📷 Photo'
+            : msg.replyTo.mediaType === 'video'
+                ? '🎥 Video'
+                : msg.replyTo.mediaType === 'audio'
+                    ? '🎤 Voice message'
+                    : 'Message')
         : '';
 
     return (
@@ -132,6 +132,85 @@ function BubbleContent({
                 )}
 
                 {/* Media */}
+
+
+                {/* Original status preview for a status reply */}
+                {msg.statusReply && (
+                    <View
+                        style={{
+                            marginBottom: 8,
+                            padding: 8,
+                            borderRadius: 8,
+                            backgroundColor: isMine
+                                ? 'rgba(0,0,0,0.12)'
+                                : 'rgba(0,0,0,0.05)',
+                        }}
+                    >
+                        <Text
+                            style={{
+                                fontSize: 11,
+                                fontWeight: '700',
+                                color: isMine ? '#FFFFFF' : Colors.primary,
+                                marginBottom: 6,
+                            }}
+                        >
+                            Replying to status
+                        </Text>
+
+                        {/* Display the original image status */}
+                        {msg.statusReply.mediaType === 'image' &&
+                            msg.statusReply.mediaUrl && (
+                                <Image
+                                    source={{ uri: msg.statusReply.mediaUrl }}
+                                    style={{
+                                        width: 190,
+                                        height: 150,
+                                        borderRadius: 7,
+                                    }}
+                                    resizeMode="cover"
+                                />
+                            )}
+
+                        {/* Display text status content */}
+                        {msg.statusReply.mediaType === 'text' &&
+                            msg.statusReply.content && (
+                                <Text
+                                    style={{
+                                        color: isMine ? '#FFFFFF' : Colors.onSurface,
+                                        fontSize: 13,
+                                    }}
+                                >
+                                    {msg.statusReply.content}
+                                </Text>
+                            )}
+
+                        {/* Display video status information */}
+                        {msg.statusReply.mediaType === 'video' && (
+                            <Text
+                                style={{
+                                    color: isMine ? '#FFFFFF' : Colors.onSurface,
+                                    fontSize: 13,
+                                }}
+                            >
+                                🎥 Video status
+                            </Text>
+                        )}
+
+                        {/* Display the original status caption */}
+                        {msg.statusReply.caption && (
+                            <Text
+                                style={{
+                                    color: isMine ? '#EEEEEE' : Colors.onSurfaceVariant,
+                                    fontSize: 12,
+                                    marginTop: 5,
+                                }}
+                            >
+                                {msg.statusReply.caption}
+                            </Text>
+                        )}
+                    </View>
+                )}
+
                 {msg.mediaUrl && (
                     <View style={styles.mediaWrapper}>
                         {msg.mediaType === 'image' ? (

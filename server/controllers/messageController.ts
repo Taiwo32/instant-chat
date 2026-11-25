@@ -7,6 +7,7 @@ import Message, { type ILinkPreview } from "../models/Message.js";
 import { preview } from "linkpeek";
 import { handleConversationEvent } from "../socket/socketManager.js";
 import mongoose from "mongoose";
+import Story from '../models/Story.js';
 
 // helper: find convo between two user 
 async function findConversation(userId: string, otherId: string) {
@@ -108,7 +109,25 @@ function extractFirstUrl(text?: string): string | null {
 //send a message 
 export const sendMessage = async (req: AuthRequest, res: Response) => {
     const senderId = req.user!.id;
+    // Extract normal message details and optional status reply.
     const { receiverId, conversationId, text, replyTo } = req.body;
+
+    // Status reply may arrive as JSON because the client uses FormData.
+    let statusReplyInput: { statusId?: string } | undefined;
+
+    if (req.body.statusReply) {
+        try {
+            statusReplyInput =
+                typeof req.body.statusReply === 'string'
+                    ? JSON.parse(req.body.statusReply)
+                    : req.body.statusReply;
+        } catch {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid status reply data',
+            });
+        }
+    }
     const file = req.file;
 
     if ((!receiverId && !conversationId) || (!text?.trim() && !file)) {
@@ -187,6 +206,68 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
         });
     }
 
+    // Validate and retrieve the original status when this is a status reply.
+    let statusReply;
+
+    if (statusReplyInput) {
+        const { statusId } = statusReplyInput;
+
+        if (!statusId || !mongoose.isValidObjectId(statusId)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid status ID',
+            });
+        }
+
+        const story = await Story.findById(statusId);
+
+        if (!story) {
+            return res.status(404).json({
+                success: false,
+                message: 'This status is no longer available',
+            });
+        }
+
+        // A user cannot reply to their own status.
+        if (story.user === senderId) {
+            return res.status(403).json({
+                success: false,
+                message: 'You cannot reply to your own status',
+            });
+        }
+
+        // Ensure the status owner belongs to this conversation.
+        if (
+            !conversation.participants.some(
+                (participant) => String(participant) === story.user
+            )
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: 'You cannot reply to this status in this conversation',
+            });
+        }
+
+        // A status reply must explicitly target the status owner.
+        if (!receiverId || receiverId !== story.user) {
+            return res.status(400).json({
+                success: false,
+                message: 'Status replies must be sent to the status owner',
+            });
+        }
+
+        // Save a snapshot so the status preview survives expiration.
+        statusReply = {
+            statusId: String(story._id),
+            ownerId: story.user,
+            mediaType: story.mediaType,
+            mediaUrl: story.mediaUrl,
+            content: story.content,
+            caption: story.caption,
+            createdAt: story.createdAt,
+        };
+    }
+
     // Validate the message being replied to.
     let replyToMessage;
 
@@ -245,7 +326,8 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 
     const message = await Message.create({
         sender: senderId,
-        receiver: receiverId || conversation.participants.find(
+        // Always direct status replies to the status owner.
+        receiver: statusReply?.ownerId || receiverId || conversation.participants.find(
             (p) => String(p) !== senderId
         ),
         conversationId: conversation._id,
@@ -254,6 +336,9 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
         mediaType,
         linkPreview,
         replyTo: replyToMessage?._id || undefined,
+
+        // Attach status information when this is a status reply.
+        statusReply,
     });
 
     conversation.lastMessage = message._id as any;
