@@ -107,3 +107,6 @@ export interface WsEvent {
     conversationId?: string;
     [key: string]: any;
 }
+export interface MessageSearchResult extends Message {
+    participant: User;
+}

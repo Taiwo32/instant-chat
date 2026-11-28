@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { deleteConversation, getConversations, getMessage, getOrCreateConversation, sendMessage, addReaction, editMessage } from "../controllers/messageController.js";
+import { deleteConversation, getConversations, getMessage, getOrCreateConversation, sendMessage, addReaction, editMessage, searchMessages } from "../controllers/messageController.js";
 import upload from "../middlewares/upload.js";
 import { authMiddleware } from "../middlewares/auth.js";
 
@@ -7,7 +7,7 @@ import { authMiddleware } from "../middlewares/auth.js";
 const messageRouter = Router();
 
 messageRouter.use(authMiddleware)
-
+messageRouter.get('/search', searchMessages);
 messageRouter.get('/conversations', getConversations);
 messageRouter.get('/conversations/:conversationId/messages', getMessage);
 messageRouter.get('/conversations/with/:targetUserId', getOrCreateConversation);

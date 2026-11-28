@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getProfile, getUsers, searchUsers, updateProfile } from "../controllers/userController.js";
+import { getProfile, getUsers, searchUsers, updateProfile, getUserById } from "../controllers/userController.js";
 import upload from "../middlewares/upload.js";
 import { authMiddleware } from "../middlewares/auth.js";
 
@@ -10,6 +10,10 @@ userRouter.use(authMiddleware)
 userRouter.get('/', getUsers);
 userRouter.get('/search', searchUsers);
 userRouter.get('/profile', getProfile);
+
+// Get another user's public profile
+userRouter.get('/:id', getUserById);
+
 userRouter.put('/profile', upload.single('avatar'), updateProfile);
 
 export default userRouter;

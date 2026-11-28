@@ -21,26 +21,18 @@ import * as Clipboard from 'expo-clipboard';
 
 export default function ChatScreen() {
 
-    const { id } = useLocalSearchParams<{ id: string }>();
+    const { id, messageId } = useLocalSearchParams<{
+        id: string;
+        messageId?: string;
+    }>();
     const router = useRouter();
 
-    const {
-        auth,
-        messages,
-        users,
-        selectedConversation,
-        typingUsers,
-        setSelectedConversation,
-        setConversations,
-        setMessages,
-        sendWsEvent,
-        setActiveConversation,
-    } = useApp();
+    const { auth, messages, users, selectedConversation, typingUsers, setSelectedConversation, setConversations, setMessages, sendWsEvent, setActiveConversation, } = useApp();
 
     const [text, setText] = useState('');
-    const [reactionMessageId, setReactionMessageId] =
-        useState<string | null>(null);
+    const [reactionMessageId, setReactionMessageId] = useState<string | null>(null);
     const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+    const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editingText, setEditingText] = useState('');
     const [savingEdit, setSavingEdit] = useState(false);
@@ -48,7 +40,13 @@ export default function ChatScreen() {
     const reactionEmojis = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
 
     const [sending, setSending] = useState(false);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+
+    // Shows the floating button whenever the user is away from the latest message.
+    const [showScrollButton, setShowScrollButton] = useState(false);
+
+    // Counts incoming messages received while the user is reading older messages.
+    const [newMessageCount, setNewMessageCount] = useState(0);
 
     const [mediaUri, setMediaUri] = useState<string | null>(null);
     const [mediaMime, setMediaMime] = useState<string>('image/jpeg');
@@ -56,10 +54,27 @@ export default function ChatScreen() {
 
     const flatListRef = useRef<FlatList>(null);
     // Tracks whether the user is currently near the bottom of the chat.
+    const lastScrolledMessageRef = useRef<string | null>(null);
     const isNearBottomRef = useRef(true);
     // Records the number of messages before the latest update.
     const previousMessageCountRef = useRef(0);
+
+    // Tracks message IDs already present so only genuinely new incoming messages are counted.
+    const knownMessageIdsRef = useRef<Set<string>>(new Set());
+
+    // Debounces initial positioning while variable-height message bubbles finish rendering.
+    const initialScrollTimerRef =
+        useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Stores the FlatList viewport height so we can calculate its latest valid scroll offset.
+    const listViewportHeightRef = useRef(0);
+
     const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Tracks whether the initial conversation positioning is complete.
+    const initialPositionRestoredRef = useRef(false);
+
+
 
     const partner = selectedConversation?.participant;
 
@@ -155,6 +170,21 @@ export default function ChatScreen() {
         useCallback(() => {
             if (!id) return;
 
+            // Every time this conversation opens, start at its latest message.
+            // Exact reading-position restoration is intentionally disabled.
+            initialPositionRestoredRef.current = false;
+            lastScrolledMessageRef.current = null;
+
+            if (initialScrollTimerRef.current) {
+                clearTimeout(initialScrollTimerRef.current);
+                initialScrollTimerRef.current = null;
+            }
+
+            isNearBottomRef.current = true;
+            setShowScrollButton(false);
+            setNewMessageCount(0);
+            knownMessageIdsRef.current.clear();
+
             // Tell AppContext which conversation is currently open.
             setActiveConversation(id);
 
@@ -174,6 +204,14 @@ export default function ChatScreen() {
                     if (!isActive) return;
 
                     if (data.success) {
+                        // Record the fetched count before updating the list.
+                        // This prevents the initial fetch from triggering
+                        // the normal new-message auto-scroll behaviour.
+                        previousMessageCountRef.current = data.messages.length;
+                        knownMessageIdsRef.current = new Set(
+                            data.messages.map((message: Message) => message._id)
+                        );
+
                         setMessages(data.messages);
                         setLoading(false);
 
@@ -182,6 +220,9 @@ export default function ChatScreen() {
                             type: 'message_read',
                             conversationId: id,
                         });
+                    } else {
+                        // Stop the loading indicator if the API returns an unsuccessful response.
+                        setLoading(false);
                     }
                 } catch (error) {
                     if (isActive) {
@@ -196,21 +237,87 @@ export default function ChatScreen() {
             // Clear the active conversation when leaving this screen.
             return () => {
                 isActive = false;
+
+                // Cancel any pending initial scroll when leaving this conversation.
+                if (initialScrollTimerRef.current) {
+                    clearTimeout(initialScrollTimerRef.current);
+                    initialScrollTimerRef.current = null;
+                }
+
                 setActiveConversation(null);
             };
         }, [id, setActiveConversation])
     );
 
-
-
-    // Scroll to bottom when new messages arrive
+    // Count only newly added messages from the other participant.
+    // The initial API fetch is seeded into knownMessageIdsRef, so history is never counted.
     useEffect(() => {
-        if (messages.length > 0) {
-            setTimeout(() => {
-                flatListRef.current?.scrollToEnd({ animated: true });
-            }, 100);
+        if (messages.length === 0) return;
+
+        let incomingCount = 0;
+
+        messages.forEach((message) => {
+            if (knownMessageIdsRef.current.has(message._id)) return;
+
+            // Mark every newly seen message, including our own, to prevent recounting.
+            knownMessageIdsRef.current.add(message._id);
+
+            if (message.sender !== auth.user?._id) {
+                incomingCount += 1;
+            }
+        });
+
+        // Ignore changes before initial positioning is complete.
+        if (incomingCount > 0 && initialPositionRestoredRef.current && !isNearBottomRef.current) {
+            setNewMessageCount((current) => current + incomingCount);
+            setShowScrollButton(true);
         }
-    }, [messages]);
+    }, [messages, auth.user?._id]);
+
+    useEffect(() => {
+        if (!messageId || loading || messages.length === 0) {
+            return;
+        }
+
+        // Don't repeatedly navigate to the same search result.
+        if (lastScrolledMessageRef.current === messageId) {
+            return;
+        }
+
+        const targetIndex = messages.findIndex(
+            (message) => message._id === messageId
+        );
+
+        if (targetIndex === -1) {
+            console.warn(
+                'SEARCHED MESSAGE NOT FOUND:',
+                messageId
+            );
+            return;
+        }
+
+        lastScrolledMessageRef.current = messageId;
+
+        setHighlightedMessageId(messageId);
+
+        flatListRef.current?.scrollToIndex({
+            index: targetIndex,
+            animated: true,
+            viewPosition: 0.5,
+        });
+
+    }, [messageId, loading, messages]);
+
+    useEffect(() => {
+        if (!highlightedMessageId) return;
+
+        const timer = setTimeout(() => {
+            setHighlightedMessageId(null);
+        }, 5500);
+
+        return () => clearTimeout(timer);
+    }, [highlightedMessageId]);
+
 
     // Delete chat
     const deleteChat = () => {
@@ -508,11 +615,16 @@ export default function ChatScreen() {
 
             return (
                 <View
-                    style={
+                    style={[
                         showGap && index > 0
                             ? { marginTop: 10 }
-                            : {}
-                    }
+                            : {},
+                        msg._id === highlightedMessageId && {
+                            backgroundColor: 'rgba(70, 82, 176, 0.14)',
+                            borderRadius: 12,
+                            paddingVertical: 5,
+                        }
+                    ]}
                 >
                     <Bubble
                         msg={msg}
@@ -587,6 +699,10 @@ export default function ChatScreen() {
                         : undefined,
                 };
 
+                // Sending our own message should take us to that new message.
+                isNearBottomRef.current = true;
+                setNewMessageCount(0);
+
                 setMessages((prev) => [...prev, sentMessage]);
 
 
@@ -635,6 +751,16 @@ export default function ChatScreen() {
         } finally {
             setSending(false);
         }
+    };
+
+    // Return to the latest message and clear the unread-message badge.
+    const scrollToLatestMessage = () => {
+        isNearBottomRef.current = true;
+        setNewMessageCount(0);
+
+        flatListRef.current?.scrollToEnd({
+            animated: true,
+        });
     };
 
     if (!selectedConversation) {
@@ -693,35 +819,51 @@ export default function ChatScreen() {
                     />
                 </TouchableOpacity>
 
-                <Avatar
-                    name={headerName}
-                    src={headerAvatar}
-                    size={40}
-                    online={partner!.isOnline}
-                />
 
-                <View style={styles.headerInfo}>
-                    <Text
-                        style={styles.headerName}
-                        numberOfLines={1}
-                    >
-                        {headerName}
-                        <Text style={styles.headerSub}>
-                            @{partner?.handle}
+                <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                    activeOpacity={0.7}
+                    disabled={!partner?._id}
+                    onPress={() => {
+                        if (!partner?._id) return;
+
+                        router.push({
+                            pathname: '/users/[id]',
+                            params: { id: partner._id },
+                        });
+                    }}
+                >
+                    <Avatar
+                        name={headerName}
+                        src={headerAvatar}
+                        size={40}
+                        online={partner!.isOnline}
+                    />
+
+                    <View style={styles.headerInfo}>
+                        <Text
+                            style={styles.headerName}
+                            numberOfLines={1}
+                        >
+                            {headerName}
+                            <Text style={styles.headerSub}>
+                                @{partner?.handle}
+                            </Text>
                         </Text>
-                    </Text>
 
-                    <Text
-                        style={[
-                            styles.headerSub,
-                            partner?.isOnline && {
-                                color: Colors.online,
-                            },
-                        ]}
-                    >
-                        {headerSub}
-                    </Text>
-                </View>
+                        <Text
+                            style={[
+                                styles.headerSub,
+                                partner?.isOnline && {
+                                    color: Colors.online,
+                                },
+                            ]}
+                        >
+                            {headerSub}
+                        </Text>
+                    </View>
+
+                </TouchableOpacity>
 
                 <View style={styles.headerActions}>
                     <TouchableOpacity style={styles.backBtn}>
@@ -772,30 +914,124 @@ export default function ChatScreen() {
                 ) : (
 
                     <FlatList
+                        onScrollToIndexFailed={(info) => {
+                            const approximateOffset =
+                                info.averageItemLength * info.index;
+
+                            flatListRef.current?.scrollToOffset({
+                                offset: approximateOffset,
+                                animated: false,
+                            });
+
+                            // Retry after the list has rendered more items.
+                            setTimeout(() => {
+                                flatListRef.current?.scrollToIndex({
+                                    index: info.index,
+                                    animated: true,
+                                    viewPosition: 0.5,
+                                });
+                            }, 150);
+                        }}
                         data={messages}
                         ref={flatListRef}
+                        // Measure the visible list area for accurate bottom positioning.
+                        onLayout={(event) => {
+                            listViewportHeightRef.current =
+                                event.nativeEvent.layout.height;
+                        }}
                         keyExtractor={(m) => m._id}
                         contentContainerStyle={styles.messageList}
                         renderItem={renderMessage}
 
-                        // Track whether the user is close to the latest message.
                         // Track whether the user is actually near the latest message.
                         onScroll={(event) => {
-                            const { contentOffset, contentSize, layoutMeasurement } =
-                                event.nativeEvent;
+                            const {
+                                contentOffset,
+                                contentSize,
+                                layoutMeasurement,
+                            } = event.nativeEvent;
 
+                            const currentOffset = contentOffset.y;
+
+                            // Determine whether the user is near the latest message.
                             const distanceFromBottom =
                                 contentSize.height -
                                 layoutMeasurement.height -
-                                contentOffset.y;
+                                currentOffset;
 
-                            isNearBottomRef.current = distanceFromBottom <= 60;
+                            const nearBottom = distanceFromBottom <= 80;
+
+                            // Update bottom position.
+                            isNearBottomRef.current = nearBottom;
+
+                            // Show the down-arrow only after initial positioning is complete.
+                            if (initialPositionRestoredRef.current) {
+                                setShowScrollButton(!nearBottom);
+
+                                // Reaching the latest message clears the incoming-message badge.
+                                if (nearBottom) {
+                                    setNewMessageCount(0);
+                                }
+                            }
+
                         }}
                         scrollEventThrottle={16}
 
+
                         /// Scroll only when new messages are added and the user
                         // was already near the bottom before the update.
-                        onContentSizeChange={() => {
+
+
+                        onContentSizeChange={(_contentWidth, contentHeight) => {
+                            // During the first render, keep following the bottom as
+                            // variable-height message bubbles finish laying out.
+                            if (!initialPositionRestoredRef.current) {
+                                // A search result has its own scrollToIndex behaviour.
+                                if (messageId) {
+                                    initialPositionRestoredRef.current = true;
+                                    return;
+                                }
+
+                                // An empty conversation has no message to scroll to.
+                                if (messages.length === 0) {
+                                    initialPositionRestoredRef.current = true;
+                                    return;
+                                }
+
+                                // Cancel the previous quiet-period timer whenever the
+                                // content height changes again.
+                                if (initialScrollTimerRef.current) {
+                                    clearTimeout(initialScrollTimerRef.current);
+                                }
+
+                                // Calculate the current bottom from measured dimensions.
+                                const latestOffset = Math.max(
+                                    0,
+                                    contentHeight - listViewportHeightRef.current
+                                );
+
+                                // Follow the latest content while it is still rendering.
+                                flatListRef.current?.scrollToOffset({
+                                    offset: latestOffset,
+                                    animated: false,
+                                });
+
+                                isNearBottomRef.current = true;
+
+                                // Finish initial positioning after content has been
+                                // quiet for 300ms. A later content-size event restarts it.
+                                initialScrollTimerRef.current = setTimeout(() => {
+                                    initialPositionRestoredRef.current = true;
+                                    initialScrollTimerRef.current = null;
+                                    isNearBottomRef.current = true;
+                                    setShowScrollButton(false);
+                                }, 300);
+
+                                return;
+                            }
+
+                            // After initial positioning, only auto-scroll when the user
+                            // was already near the bottom before a new message arrived.
                             const hasNewMessages =
                                 messages.length > previousMessageCountRef.current;
 
@@ -805,11 +1041,79 @@ export default function ChatScreen() {
                                 });
                             }
 
-                            // Keep track of the latest message count.
                             previousMessageCountRef.current = messages.length;
                         }}
+
+
                     />
 
+                )}
+
+                {/* Floating down-arrow: visible while the user is away from the latest message. */}
+                {showScrollButton && !loading && (
+                    <TouchableOpacity
+                        onPress={scrollToLatestMessage}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                            newMessageCount > 0
+                                ? `Jump to latest message, ${newMessageCount} new messages`
+                                : 'Jump to latest message'
+                        }
+                        style={{
+                            position: 'absolute',
+                            right: 18,
+                            bottom: 88,
+                            width: 46,
+                            height: 46,
+                            borderRadius: 23,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            backgroundColor: '#FFFFFF',
+                            elevation: 6,
+                            shadowColor: '#000',
+                            shadowOpacity: 0.2,
+                            shadowRadius: 5,
+                            shadowOffset: { width: 0, height: 2 },
+                            zIndex: 20,
+                        }}
+                    >
+                        <Ionicons
+                            name="arrow-down"
+                            size={23}
+                            color={Colors.onSurface}
+                        />
+
+                        {/* Badge appears only when new incoming messages arrive off-bottom. */}
+                        {newMessageCount > 0 && (
+                            <View
+                                style={{
+                                    position: 'absolute',
+                                    top: -5,
+                                    right: -5,
+                                    minWidth: 21,
+                                    height: 21,
+                                    paddingHorizontal: 5,
+                                    borderRadius: 11,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    backgroundColor: Colors.primary,
+                                    borderWidth: 1.5,
+                                    borderColor: '#FFFFFF',
+                                }}
+                            >
+                                <Text
+                                    style={{
+                                        color: '#FFFFFF',
+                                        fontSize: 11,
+                                        fontWeight: '700',
+                                    }}
+                                >
+                                    {newMessageCount > 99 ? '99+' : newMessageCount}
+                                </Text>
+                            </View>
+                        )}
+                    </TouchableOpacity>
                 )}
 
                 {/* Typing indicator */}

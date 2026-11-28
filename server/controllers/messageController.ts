@@ -628,3 +628,98 @@ export const deleteConversation = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ success: false, message: 'server error' });
     }
 }
+
+
+// Search messages across all conversations belonging to the current user.
+export const searchMessages = async (req: AuthRequest, res: Response) => {
+    try {
+        const userId = req.user!.id;
+
+        const query =
+            typeof req.query.q === 'string'
+                ? req.query.q.trim()
+                : '';
+
+        if (query.length < 2) {
+            return res.status(400).json({
+                success: false,
+                message: 'Enter at least 2 characters to search',
+            });
+        }
+
+        // Escape special regex characters supplied by the user.
+        const escapedQuery = query.replace(
+            /[.*+?^${}()|[\]\\]/g,
+            '\\$&'
+        );
+
+        // Find only conversations that belong to this user.
+        const conversations = await Conversation.find({
+            participants: { $in: [userId] },
+        }).populate('participants', 'name handle avatar');
+
+        if (!conversations.length) {
+            return res.status(200).json({
+                success: true,
+                results: [],
+                total: 0,
+            });
+        }
+
+        // Map each conversation to its other participant.
+        const participantMap = new Map<string, any>();
+
+        for (const conversation of conversations) {
+            const participants = conversation.participants as any[];
+
+            const otherParticipant = participants.find(
+                (participant: any) =>
+                    String(participant?._id ?? participant) !== userId
+            );
+
+            if (otherParticipant) {
+                participantMap.set(
+                    String(conversation._id),
+                    otherParticipant
+                );
+            }
+        }
+
+        const conversationIds = conversations.map(
+            (conversation) => conversation._id
+        );
+
+        // Search message text across the user's conversations.
+        const messages = await Message.find({
+            conversationId: { $in: conversationIds },
+            text: {
+                $regex: escapedQuery,
+                $options: 'i',
+            },
+        })
+            .sort({ createdAt: -1 })
+            .limit(30)
+            .lean();
+
+        const results = messages.map((message) => ({
+            ...message,
+            participant: participantMap.get(
+                String(message.conversationId)
+            ),
+        }));
+
+        return res.status(200).json({
+            success: true,
+            results,
+            total: results.length,
+        });
+
+    } catch (error) {
+        console.error('SEARCH MESSAGES ERROR:', error);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to search messages',
+        });
+    }
+};
