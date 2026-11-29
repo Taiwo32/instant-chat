@@ -1,5 +1,5 @@
 
-import { View, Text, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator, Image, TextInput, Alert, Modal, Pressable, } from 'react-native';
+import { View, Text, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator, Image, TextInput, Alert, Modal, Pressable, Animated, } from 'react-native';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { formatTime } from '@/utils/formatTime';
 import Avatar from '@/components/Avatar';
 import { FlatList } from 'react-native-gesture-handler';
 import Bubble from '@/components/Bubble';
+import ChatCelebration from '@/components/chat/ChatCelebration';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { api, useApp } from '@/context/AppContext';
@@ -42,6 +43,21 @@ export default function ChatScreen() {
     const [sending, setSending] = useState(false);
     const [loading, setLoading] = useState(true);
 
+    // Active temporary chat celebration.
+    const [celebration, setCelebration] = useState<{
+        type: "christmas" | "newYear";
+        id: string;
+    } | null>(null);
+
+    // Prevent existing messages from triggering effects when a chat opens.
+    const celebrationInitializedRef = useRef(false);
+
+    // Track messages already checked for celebration keywords.
+    const processedCelebrationIdsRef = useRef<Set<string>>(new Set());
+
+    // Track which conversation has been initialized.
+    const celebrationConversationRef = useRef<string | null>(null);
+
     // Shows the floating button whenever the user is away from the latest message.
     const [showScrollButton, setShowScrollButton] = useState(false);
 
@@ -73,6 +89,76 @@ export default function ChatScreen() {
 
     // Tracks whether the initial conversation positioning is complete.
     const initialPositionRestoredRef = useRef(false);
+
+
+
+    // Detect celebration keywords in newly received or sent messages.
+    useEffect(() => {
+        const conversationId = selectedConversation?._id;
+
+        if (!conversationId || loading) return;
+
+        // Reset tracking when a different conversation opens.
+        if (celebrationConversationRef.current !== conversationId) {
+            celebrationConversationRef.current = conversationId;
+            celebrationInitializedRef.current = false;
+            processedCelebrationIdsRef.current.clear();
+            setCelebration(null);
+        }
+
+        // Ignore messages already present when the conversation first loads.
+        if (!celebrationInitializedRef.current) {
+            messages.forEach((message) => {
+                if (message.conversationId === conversationId) {
+                    processedCelebrationIdsRef.current.add(message._id);
+                }
+            });
+
+            celebrationInitializedRef.current = true;
+            return;
+        }
+
+        const newMessages = messages.filter((message) => {
+            return (
+                message.conversationId === conversationId &&
+                !processedCelebrationIdsRef.current.has(message._id)
+            );
+        });
+
+        if (newMessages.length === 0) return;
+
+        // Mark all new messages as checked to prevent duplicate effects.
+        newMessages.forEach((message) => {
+            processedCelebrationIdsRef.current.add(message._id);
+        });
+
+        // Only text messages can trigger a celebration.
+        const matchingMessage = [...newMessages].reverse().find((message) => {
+            const messageText = message.text?.toLowerCase() || "";
+
+            return (
+                /\bmerry\s+christmas\b/i.test(messageText) ||
+                /\bhappy\s+new\s+year\b/i.test(messageText)
+            );
+        });
+
+        if (!matchingMessage) return;
+
+        const messageText = matchingMessage.text?.toLowerCase() || "";
+
+        const type = /\bmerry\s+christmas\b/i.test(messageText)
+            ? "christmas"
+            : "newYear";
+
+        // The message ID also allows the animation component to restart
+        // when another qualifying message arrives.
+        setCelebration({
+            type,
+            id: matchingMessage._id,
+        });
+
+    }, [messages, loading, selectedConversation?._id]);
+
 
 
 
@@ -905,149 +991,161 @@ export default function ChatScreen() {
                     Platform.OS === 'ios' ? 90 : 0
                 }
             >
-                {/* Messages */}
-                {loading ? (
-                    <ActivityIndicator
-                        style={{ flex: 1 }}
-                        color={Colors.primary}
-                    />
-                ) : (
+                {/* Messages and temporary celebration overlay */}
+                <View style={{ flex: 1, position: 'relative' }}>
+                    {loading ? (
+                        <ActivityIndicator
+                            style={{ flex: 1 }}
+                            color={Colors.primary}
+                        />
+                    ) : (
 
-                    <FlatList
-                        onScrollToIndexFailed={(info) => {
-                            const approximateOffset =
-                                info.averageItemLength * info.index;
+                        <FlatList
+                            onScrollToIndexFailed={(info) => {
+                                const approximateOffset =
+                                    info.averageItemLength * info.index;
 
-                            flatListRef.current?.scrollToOffset({
-                                offset: approximateOffset,
-                                animated: false,
-                            });
-
-                            // Retry after the list has rendered more items.
-                            setTimeout(() => {
-                                flatListRef.current?.scrollToIndex({
-                                    index: info.index,
-                                    animated: true,
-                                    viewPosition: 0.5,
-                                });
-                            }, 150);
-                        }}
-                        data={messages}
-                        ref={flatListRef}
-                        // Measure the visible list area for accurate bottom positioning.
-                        onLayout={(event) => {
-                            listViewportHeightRef.current =
-                                event.nativeEvent.layout.height;
-                        }}
-                        keyExtractor={(m) => m._id}
-                        contentContainerStyle={styles.messageList}
-                        renderItem={renderMessage}
-
-                        // Track whether the user is actually near the latest message.
-                        onScroll={(event) => {
-                            const {
-                                contentOffset,
-                                contentSize,
-                                layoutMeasurement,
-                            } = event.nativeEvent;
-
-                            const currentOffset = contentOffset.y;
-
-                            // Determine whether the user is near the latest message.
-                            const distanceFromBottom =
-                                contentSize.height -
-                                layoutMeasurement.height -
-                                currentOffset;
-
-                            const nearBottom = distanceFromBottom <= 80;
-
-                            // Update bottom position.
-                            isNearBottomRef.current = nearBottom;
-
-                            // Show the down-arrow only after initial positioning is complete.
-                            if (initialPositionRestoredRef.current) {
-                                setShowScrollButton(!nearBottom);
-
-                                // Reaching the latest message clears the incoming-message badge.
-                                if (nearBottom) {
-                                    setNewMessageCount(0);
-                                }
-                            }
-
-                        }}
-                        scrollEventThrottle={16}
-
-
-                        /// Scroll only when new messages are added and the user
-                        // was already near the bottom before the update.
-
-
-                        onContentSizeChange={(_contentWidth, contentHeight) => {
-                            // During the first render, keep following the bottom as
-                            // variable-height message bubbles finish laying out.
-                            if (!initialPositionRestoredRef.current) {
-                                // A search result has its own scrollToIndex behaviour.
-                                if (messageId) {
-                                    initialPositionRestoredRef.current = true;
-                                    return;
-                                }
-
-                                // An empty conversation has no message to scroll to.
-                                if (messages.length === 0) {
-                                    initialPositionRestoredRef.current = true;
-                                    return;
-                                }
-
-                                // Cancel the previous quiet-period timer whenever the
-                                // content height changes again.
-                                if (initialScrollTimerRef.current) {
-                                    clearTimeout(initialScrollTimerRef.current);
-                                }
-
-                                // Calculate the current bottom from measured dimensions.
-                                const latestOffset = Math.max(
-                                    0,
-                                    contentHeight - listViewportHeightRef.current
-                                );
-
-                                // Follow the latest content while it is still rendering.
                                 flatListRef.current?.scrollToOffset({
-                                    offset: latestOffset,
+                                    offset: approximateOffset,
                                     animated: false,
                                 });
 
-                                isNearBottomRef.current = true;
+                                // Retry after the list has rendered more items.
+                                setTimeout(() => {
+                                    flatListRef.current?.scrollToIndex({
+                                        index: info.index,
+                                        animated: true,
+                                        viewPosition: 0.5,
+                                    });
+                                }, 150);
+                            }}
+                            data={messages}
+                            ref={flatListRef}
+                            // Measure the visible list area for accurate bottom positioning.
+                            onLayout={(event) => {
+                                listViewportHeightRef.current =
+                                    event.nativeEvent.layout.height;
+                            }}
+                            keyExtractor={(m) => m._id}
+                            contentContainerStyle={styles.messageList}
+                            renderItem={renderMessage}
 
-                                // Finish initial positioning after content has been
-                                // quiet for 300ms. A later content-size event restarts it.
-                                initialScrollTimerRef.current = setTimeout(() => {
-                                    initialPositionRestoredRef.current = true;
-                                    initialScrollTimerRef.current = null;
+                            // Track whether the user is actually near the latest message.
+                            onScroll={(event) => {
+                                const {
+                                    contentOffset,
+                                    contentSize,
+                                    layoutMeasurement,
+                                } = event.nativeEvent;
+
+                                const currentOffset = contentOffset.y;
+
+                                // Determine whether the user is near the latest message.
+                                const distanceFromBottom =
+                                    contentSize.height -
+                                    layoutMeasurement.height -
+                                    currentOffset;
+
+                                const nearBottom = distanceFromBottom <= 80;
+
+                                // Update bottom position.
+                                isNearBottomRef.current = nearBottom;
+
+                                // Show the down-arrow only after initial positioning is complete.
+                                if (initialPositionRestoredRef.current) {
+                                    setShowScrollButton(!nearBottom);
+
+                                    // Reaching the latest message clears the incoming-message badge.
+                                    if (nearBottom) {
+                                        setNewMessageCount(0);
+                                    }
+                                }
+
+                            }}
+                            scrollEventThrottle={16}
+
+
+                            /// Scroll only when new messages are added and the user
+                            // was already near the bottom before the update.
+
+
+                            onContentSizeChange={(_contentWidth, contentHeight) => {
+                                // During the first render, keep following the bottom as
+                                // variable-height message bubbles finish laying out.
+                                if (!initialPositionRestoredRef.current) {
+                                    // A search result has its own scrollToIndex behaviour.
+                                    if (messageId) {
+                                        initialPositionRestoredRef.current = true;
+                                        return;
+                                    }
+
+                                    // An empty conversation has no message to scroll to.
+                                    if (messages.length === 0) {
+                                        initialPositionRestoredRef.current = true;
+                                        return;
+                                    }
+
+                                    // Cancel the previous quiet-period timer whenever the
+                                    // content height changes again.
+                                    if (initialScrollTimerRef.current) {
+                                        clearTimeout(initialScrollTimerRef.current);
+                                    }
+
+                                    // Calculate the current bottom from measured dimensions.
+                                    const latestOffset = Math.max(
+                                        0,
+                                        contentHeight - listViewportHeightRef.current
+                                    );
+
+                                    // Follow the latest content while it is still rendering.
+                                    flatListRef.current?.scrollToOffset({
+                                        offset: latestOffset,
+                                        animated: false,
+                                    });
+
                                     isNearBottomRef.current = true;
-                                    setShowScrollButton(false);
-                                }, 300);
 
-                                return;
-                            }
+                                    // Finish initial positioning after content has been
+                                    // quiet for 300ms. A later content-size event restarts it.
+                                    initialScrollTimerRef.current = setTimeout(() => {
+                                        initialPositionRestoredRef.current = true;
+                                        initialScrollTimerRef.current = null;
+                                        isNearBottomRef.current = true;
+                                        setShowScrollButton(false);
+                                    }, 300);
 
-                            // After initial positioning, only auto-scroll when the user
-                            // was already near the bottom before a new message arrived.
-                            const hasNewMessages =
-                                messages.length > previousMessageCountRef.current;
+                                    return;
+                                }
 
-                            if (hasNewMessages && isNearBottomRef.current) {
-                                flatListRef.current?.scrollToEnd({
-                                    animated: false,
-                                });
-                            }
+                                // After initial positioning, only auto-scroll when the user
+                                // was already near the bottom before a new message arrived.
+                                const hasNewMessages =
+                                    messages.length > previousMessageCountRef.current;
 
-                            previousMessageCountRef.current = messages.length;
-                        }}
+                                if (hasNewMessages && isNearBottomRef.current) {
+                                    flatListRef.current?.scrollToEnd({
+                                        animated: false,
+                                    });
+                                }
+
+                                previousMessageCountRef.current = messages.length;
+                            }}
 
 
-                    />
+                        />
 
-                )}
+                    )}
+                    {/* Temporary festive effects over the conversation only */}
+                    {celebration && !loading && (
+                        <ChatCelebration
+                            key={celebration.id}
+                            type={celebration.type}
+                            visible={true}
+                            durationMs={10000}
+                            onFinish={() => setCelebration(null)}
+                        />
+                    )}
+                </View>
 
                 {/* Floating down-arrow: visible while the user is away from the latest message. */}
                 {showScrollButton && !loading && (
